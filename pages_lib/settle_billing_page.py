@@ -27,6 +27,23 @@ _ST_ICON = {'draft': '⚪ 정산완료', 'billed': '🟡 청구됨', 'paid': '�
 _DEP_MEMO = '예치금 차감'
 
 
+def _pay_by_deposit(ds, username, amount, by=''):
+    """그날 청구를 예치금에서 뺀다 — 청구(draft면) → 차감 → 입금완료(예치금 차감).
+    날짜별 💳 예치금 차감과 같은 순서. 반환: 차감 뒤 잔액."""
+    _ds.mark_billed(ds, usernames=[username], by=by)
+    _r = _dep.deduct(ds, username, int(amount), by=by)
+    _ds.mark_paid(ds, username, paid_amount=int(amount), memo=_DEP_MEMO)
+    return int((_r or {}).get('balance') or _dep.balance(username))
+
+
+def _is_dep_user(username):
+    """예치금 원장에 한 줄이라도 있으면 예치금 사용자 — 청구는 예치금에서 빼는 게 기본."""
+    try:
+        return str(username) in _dep.balances()
+    except Exception:
+        return False
+
+
 def _ask(context, *, key, settings=None, username='', hint=''):
     """AI 질문 패널 — 화면마다 자기 데이터를 넘겨 부른다.
 
@@ -288,9 +305,10 @@ def _period_range(label):
 def _tab_user(USERNAME, dmap, fixed_user=None):
     """한 판매자의 청구서를 기간으로 모아 본다 + 미입금 날짜를 한꺼번에 입금완료.
 
-    청구하기·예치금 차감은 날짜별 화면에서만 한다 — 그날 전원을 두고 판단하는
-    일이라 한 사람 화면에서 누르면 같은 날 다른 사람과 기준이 갈린다. 입금은
-    사람이 보내는 돈이라 사람 단위로 체크하는 게 맞다.
+    청구하기는 날짜별 화면에서만 한다 — 그날 전원을 두고 판단하는 일이다. 입금은
+    사람이 보내는 돈이라 사람 단위로 체크하는 게 맞다. 11/27부터 예치금 차감도
+    여기서 한다 — 나중에 예치한 돈으로 밀린 청구를 빼는 것은 그 사람 단위 일이고,
+    계좌입금으로 체크하면 예치금이 줄지 않아 잔액이 부풀어 보였다.
 
     fixed_user: 사용자 본인 화면(내 구매내역 정산)에서 부를 때. 관리자와 **같은
     화면**을 보여 주되 판매자 고르기와 고치는 버튼(품목 삭제·입금완료 취소·입금
@@ -535,7 +553,27 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
     if _picked:
         st.markdown(f"선택 **{len(_picked)}일** · 입금액 합계 "
                     f"**{fmt(sum(int(r.get('실입금액') or 0) for r in _picked))}원**")
-    if st.button(f"💰 입금완료 저장 ({len(_picked)}일)", type="primary",
+    if _is_dep_user(_u):
+        _psum = sum(int(r.get('청구액') or 0) for r in _picked)
+        _bnow = int(_dep.balance(_u))
+        st.info(f"💳 {_name} 님은 **예치금 사용자**입니다 — 나중에 예치한 돈으로 밀린 청구를 "
+                "빼려면 **예치금에서 차감**을 누르세요. '계좌입금 완료'는 예치금과 별개로 "
+                "계좌로 받은 경우만입니다(예치금이 줄지 않습니다).")
+        if _picked:
+            st.caption(f"현재 잔액 {fmt(_bnow)}원 − 선택 청구 {fmt(_psum)}원 = 차감 후 "
+                       f"**{fmt(_bnow - _psum)}원**"
+                       + (" ⚠️ 마이너스 — 추가 예치 필요" if _bnow < _psum else ""))
+        if st.button(f"💳 선택 {len(_picked)}일 예치금에서 차감 ({fmt(_psum)}원)", type="primary",
+                     key=f"sbu_dep_{_u}", disabled=not _picked):
+            _nb = _bnow
+            for r in _picked:
+                _nb = _pay_by_deposit(str(r['날짜']), _u, int(r.get('청구액') or 0), by=USERNAME)
+            st.toast(f"✅ {_name} {len(_picked)}일 {fmt(_psum)}원 예치금 차감 — 잔액 {fmt(_nb)}원",
+                     icon="💳")
+            st.rerun()
+    if st.button(("🏦 계좌입금 완료 저장" if _is_dep_user(_u) else "💰 입금완료 저장")
+                 + f" ({len(_picked)}일)",
+                 type="secondary" if _is_dep_user(_u) else "primary",
                  key=f"sbu_pay_{_u}", disabled=not _picked):
         for r in _picked:
             _ds.mark_paid(str(r['날짜']), _u, paid_amount=int(r.get('실입금액') or 0),
@@ -857,9 +895,33 @@ def _render_items_detail(ds, invs, dmap, ded=None, by='', box=None, readonly=Fal
             #   청구 전(draft)이면 청구 → 입금 순서로 같이 처리해 청구일시도 남긴다.
             _inv_total = int(_inv.get('total_amount') or 0)
             _st = str(_inv.get('status') or '')
+            if _inv_total > 0 and _st in ('draft', 'billed') and _is_dep_user(_u):
+                # 예치금 사용자 — 나중에 예치한 돈으로 밀린 청구를 뺀다. 여기서 '계좌입금'
+                #   으로 체크하면 예치금이 그대로 남아 잔액이 부풀어 보인다(11/27 김미영).
+                _bnow = int(_dep.balance(_u))
+                st.markdown("**💳 예치금에서 차감**" + (" — 아직 청구 전이라 청구와 함께 처리합니다"
+                                                    if _st == 'draft' else ""))
+                _q1, _q2 = st.columns([3, 1.2])
+                _q1.caption(f"현재 예치금 잔액 **{fmt(_bnow)}원** − 이날 청구 **{fmt(_inv_total)}원** "
+                            f"= 차감 후 **{fmt(_bnow - _inv_total)}원**"
+                            + (" ⚠️ 마이너스 — 추가 예치가 필요합니다" if _bnow < _inv_total else ""))
+                with _q2:
+                    if st.button("💳 예치금에서 차감", type="primary", use_container_width=True,
+                                 key=f"sb_det_dep_{ds}_{_u}"):
+                        _nb = _pay_by_deposit(ds, _u, _inv_total, by=by)
+                        st.toast(f"✅ {dmap.get(_u, _u)} {ds} {fmt(_inv_total)}원 예치금 차감 "
+                                 f"— 잔액 {fmt(_nb)}원", icon="💳")
+                        st.rerun()
             if _inv_total > 0 and _st in ('draft', 'billed'):
-                st.markdown("**💰 입금확인**" + (" — 아직 청구 전이라 청구와 함께 처리합니다"
-                                                if _st == 'draft' else ""))
+                _dep_u = _is_dep_user(_u)
+                if _dep_u:
+                    _show = st.toggle("🏦 예치금 말고 계좌로 따로 받았음", key=f"sb_det_acct_{ds}_{_u}",
+                                      help="예치금과 별개로 계좌이체로 받은 경우만 — 예치금은 줄지 않습니다.")
+                else:
+                    _show = True
+                    st.markdown("**💰 입금확인**" + (" — 아직 청구 전이라 청구와 함께 처리합니다"
+                                                    if _st == 'draft' else ""))
+            if _inv_total > 0 and _st in ('draft', 'billed') and _show:
                 _p1, _p2, _p3 = st.columns([1.2, 2, 1.2])
                 _pamt = _p1.number_input("실입금액", min_value=0, step=1000, value=_inv_total,
                                          key=f"sb_det_pamt_{ds}_{_u}",
@@ -868,8 +930,9 @@ def _render_items_detail(ds, invs, dmap, ded=None, by='', box=None, readonly=Fal
                                         placeholder="예: 국민 홍길동 입금")
                 with _p3:
                     st.write("")
-                    if st.button("💰 입금확인", type="primary", use_container_width=True,
-                                 key=f"sb_det_pay_{ds}_{_u}"):
+                    if st.button("🏦 계좌입금 확인" if _dep_u else "💰 입금확인",
+                                 type="secondary" if _dep_u else "primary",
+                                 use_container_width=True, key=f"sb_det_pay_{ds}_{_u}"):
                         if _st == 'draft':
                             _ds.mark_billed(ds, usernames=[_u], by=by)
                         _ds.mark_paid(ds, _u, paid_amount=int(_pamt), memo=str(_pmemo or ''))
