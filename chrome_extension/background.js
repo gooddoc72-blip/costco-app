@@ -189,7 +189,7 @@ async function readPage(keyword, page, cfg, log) {
   // 데이터에 박힌 pagingIndex 가 요청한 페이지와 같아야 '그 페이지'다.
   const deadline = Date.now() + cfg.loadTimeoutMs;
   let last = null;
-  let lastUrl = "", lastQuery = "";
+  let lastUrl = "", lastQuery = "", lastErr = "", lastStatus = "";
   while (Date.now() < deadline) {
     await sleep(250);
     // 네이버가 검색 대신 로그인·보안 화면으로 보내면 그 주소는 권한 밖이라 읽기
@@ -198,6 +198,7 @@ async function readPage(keyword, page, cfg, log) {
     try {
       const t = await chrome.tabs.get(tabId);
       lastUrl = t.url || t.pendingUrl || "";
+      lastStatus = t.status || "";
       const host = lastUrl ? new URL(lastUrl).hostname : "";
       if (t.status === "complete" && host && host !== "search.shopping.naver.com"
           && lastUrl !== "about:blank") {
@@ -210,9 +211,9 @@ async function readPage(keyword, page, cfg, log) {
       [res] = await chrome.scripting.executeScript({
         target: { tabId }, files: ["reader.js"]
       });
-    } catch (e) { continue; }          // 아직 문서 교체 중
+    } catch (e) { lastErr = String(e && e.message || e); continue; }   // 아직 문서 교체 중
     const r = res && res.result;
-    if (!r) continue;
+    if (!r) { lastErr = "읽기 결과 비어 있음"; continue; }
     // 이전 검색어 문서가 아직 남아 있으면 기다린다(앞 검색어 결과를 이 검색어 순위로 기록하던 문제)
     if (r.query != null && normQuery(r.query) !== normQuery(keyword)) { lastQuery = r.query; continue; }
     last = r;
@@ -222,7 +223,12 @@ async function readPage(keyword, page, cfg, log) {
   if (last) return last;
   // 25초 동안 한 번도 못 읽었다 — 무엇 때문인지 남긴다
   if (lastQuery) return { ok: false, reason: "검색어가 바뀌어 열림(" + lastQuery + ")" };
-  return { ok: false, reason: "시간 초과 — 읽지 못함" + (lastUrl ? " (" + lastUrl.slice(0, 60) + ")" : "") };
+  // 주소는 맞는데 못 읽었으면 크롬이 막은 이유(lastErr)가 진짜 원인이다(11/30 mistic19)
+  if (/Cannot access|must request permission/i.test(lastErr))
+    return { ok: false, reason: "확장 사이트 접근 권한 없음 — chrome://extensions › 세부정보 › 사이트 액세스를 '모든 사이트에서'로" };
+  if (/error page/i.test(lastErr))
+    return { ok: false, reason: "네이버 화면 대신 크롬 오류 페이지(접속 실패·차단)" };
+  return { ok: false, reason: "시간 초과 — 읽지 못함 [" + (lastStatus || "?") + "] " + (lastErr || "오류 없음").slice(0, 120) };
 }
 
 function normQuery(v) { return String(v || "").replace(/\s+/g, " ").trim().toLowerCase(); }
