@@ -4,8 +4,9 @@
 // 화면(HTML 카드)을 긁는 것보다 이쪽이 정확하다 — 순위를 우리가 세지 않고
 // 네이버가 준 rank 를 그대로 쓰고, 상품번호·판매처명도 가공 없이 들어 있다.
 //
-// 이 함수는 chrome.scripting.executeScript 로 페이지에 주입되어 실행된다.
-function readNaverSearchPage() {
+// 이 함수는 chrome.scripting.executeScript({func}) 로 페이지에 주입되어 실행된다.
+// 바깥 변수를 쓰면 안 된다(함수 본문만 페이지로 복사된다).
+export function readNaverSearchPage() {
   const out = { ok: false, page: null, query: null, products: [], reason: "" };
   // 이 문서가 어느 검색어·몇 페이지인지 — 탭 주소를 바꾼 직후엔 이전 검색어 문서가
   // 아직 남아 있어서, 페이지 번호만 보면 앞 검색어 1페이지를 새 검색어 1페이지로 읽는다.
@@ -51,6 +52,7 @@ function readNaverSearchPage() {
   return out;
 }
 
-// executeScript({files:[...]}) 는 마지막 평가값을 돌려준다.
-// 그래서 여기서 호출해 두면 주입 한 번으로 결과까지 받는다.
-readNaverSearchPage();
+// 예전엔 files:["reader.js"] 로 페이지마다 이 파일을 디스크에서 다시 읽어 주입했다.
+// 측정 도중 'Could not load file: reader.js' 로 몇 페이지씩 통째로 실패했다
+// (11/30 mistic19 — 백신 검사·동기화 폴더 등으로 파일을 순간 못 읽음).
+// 지금은 배경 작업이 시작할 때 한 번 import 해 두고 함수 자체를 주입한다.

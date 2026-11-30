@@ -8,6 +8,8 @@
 // 각자 브라우저에서 자기 항목만 재면 요청이 분산되고 실제 사용자 세션이라
 // 봇으로 몰릴 여지도 줄어든다.
 
+import { readNaverSearchPage } from "./reader.js";
+
 const DEFAULTS = {
   base: "https://cocobiz.shop",
   sid: "",
@@ -209,7 +211,7 @@ async function readPage(keyword, page, cfg, log) {
     let res;
     try {
       [res] = await chrome.scripting.executeScript({
-        target: { tabId }, files: ["reader.js"]
+        target: { tabId }, func: readNaverSearchPage
       });
     } catch (e) { lastErr = String(e && e.message || e); continue; }   // 아직 문서 교체 중
     const r = res && res.result;
