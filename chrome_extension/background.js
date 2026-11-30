@@ -189,8 +189,22 @@ async function readPage(keyword, page, cfg, log) {
   // 데이터에 박힌 pagingIndex 가 요청한 페이지와 같아야 '그 페이지'다.
   const deadline = Date.now() + cfg.loadTimeoutMs;
   let last = null;
+  let lastUrl = "", lastQuery = "";
   while (Date.now() < deadline) {
     await sleep(250);
+    // 네이버가 검색 대신 로그인·보안 화면으로 보내면 그 주소는 권한 밖이라 읽기
+    // 주입이 계속 실패하고, 25초 뒤 '응답 없음'만 남았다(11/30: 검색 주소가
+    // nid.naver.com 로그인으로 307). 탭 주소로 어디로 갔는지 바로 알린다.
+    try {
+      const t = await chrome.tabs.get(tabId);
+      lastUrl = t.url || t.pendingUrl || "";
+      const host = lastUrl ? new URL(lastUrl).hostname : "";
+      if (t.status === "complete" && host && host !== "search.shopping.naver.com"
+          && lastUrl !== "about:blank") {
+        if (/^nid\.naver\.com$/.test(host)) return { ok: false, reason: "네이버 로그인 필요" };
+        return { ok: false, reason: "다른 화면으로 이동됨(" + host + ")" };
+      }
+    } catch (e) {}
     let res;
     try {
       [res] = await chrome.scripting.executeScript({
@@ -200,12 +214,15 @@ async function readPage(keyword, page, cfg, log) {
     const r = res && res.result;
     if (!r) continue;
     // 이전 검색어 문서가 아직 남아 있으면 기다린다(앞 검색어 결과를 이 검색어 순위로 기록하던 문제)
-    if (r.query != null && normQuery(r.query) !== normQuery(keyword)) continue;
+    if (r.query != null && normQuery(r.query) !== normQuery(keyword)) { lastQuery = r.query; continue; }
     last = r;
     if (r.ok && (!r.page || r.page === page)) return r;   // 준비 완료
     if (r.reason && !/__NEXT_DATA__ 없음|상품 0개/.test(r.reason)) return r;  // 캡차·차단은 즉시 반환
   }
-  return last;
+  if (last) return last;
+  // 25초 동안 한 번도 못 읽었다 — 무엇 때문인지 남긴다
+  if (lastQuery) return { ok: false, reason: "검색어가 바뀌어 열림(" + lastQuery + ")" };
+  return { ok: false, reason: "시간 초과 — 읽지 못함" + (lastUrl ? " (" + lastUrl.slice(0, 60) + ")" : "") };
 }
 
 function normQuery(v) { return String(v || "").replace(/\s+/g, " ").trim().toLowerCase(); }
