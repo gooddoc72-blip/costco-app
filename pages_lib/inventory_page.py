@@ -65,7 +65,7 @@ def render(USERNAME, IS_ADMIN, settings):
         with tabs[2]:
             _admin_requests(USERNAME)
         with tabs[4]:
-            _admin_stock()
+            _admin_stock(USERNAME)
         with tabs[5]:
             _admin_settlement(sur)
             st.divider()
@@ -668,9 +668,10 @@ def _stock_store_return(rows):
             st.rerun()
 
 
-def _admin_stock():
+def _admin_stock(USERNAME=''):
     st.subheader("📊 전체 재고")
     rows = get_stock_summary()
+    _user_stock_board(rows, USERNAME)
     if not rows:
         st.info("재고가 없습니다.")
     else:
@@ -696,6 +697,124 @@ def _admin_stock():
     _admin_self_purchase_view()
     st.caption("재고를 손으로 넣으려면 **➕ 수동 입고** 탭을 쓰세요.")
     _stock_fix_panel(rows)
+
+
+def _user_stock_board(rows, USERNAME=''):
+    """👤 사용자별 재고 보유현황 + 수량 수정 (11/30).
+
+    전체 재고 표는 모든 사람 재고가 한 표에 섞여 있어 '이 사람이 지금 뭘 몇 개
+    갖고 있나'를 보려면 보유자 열로 눈으로 골라야 했고, 수량을 고치려면 아래
+    수동 입출고에서 사람·상품을 다시 골라야 했다. 사람을 누르면 그 사람 재고가
+    펼쳐지고, '실제 수량'만 고쳐 저장하면 차액만큼 adjust_stock으로 ± 한다
+    (사유 필수·이력에 남는다 — 수동 입출고와 같은 함수).
+    """
+    import pandas as pd
+    st.markdown("#### 👤 사용자별 재고 보유현황")
+    _msg = st.session_state.pop('_usb_msg', None)
+    if _msg:
+        (st.success if _msg[0] else st.error)(_msg[1])
+    if not rows:
+        st.caption("보유 재고가 있는 사용자가 없습니다.")
+        return
+    _nm = _name_map()
+    _by = {}
+    for r in rows:
+        _u = str(r['owner'])
+        a = _by.setdefault(_u, {'kinds': set(), 'left': 0, 'amt': 0, 'old': '', 'aged': 0})
+        a['kinds'].add(str(r['product_no']))
+        a['left'] += int(r['qty_left'] or 0)
+        a['amt'] += int(r.get('unit_cost') or 0) * int(r['qty_left'] or 0)
+        if not a['old'] or str(r['oldest_at']) < a['old']:
+            a['old'] = str(r['oldest_at'])
+        if int(r.get('age_days') or 0) >= RETURN_DAYS:
+            a['aged'] += int(r['qty_left'] or 0)
+    _users = sorted(_by, key=lambda u: -_by[u]['amt'])
+    _ev = st.dataframe(pd.DataFrame([{
+        '보유자': _nm.get(u, u), '아이디': u,
+        '상품 종류': len(_by[u]['kinds']), '남은 개수': _by[u]['left'],
+        '재고금액': _by[u]['amt'], f'{RETURN_DAYS}일 넘은 개수': _by[u]['aged'],
+        '최초입고': _by[u]['old'],
+    } for u in _users]), use_container_width=True, hide_index=True,
+        on_select="rerun", selection_mode="single-row", key="usb_tbl",
+        column_config={'재고금액': st.column_config.NumberColumn('재고금액', format='%d')})
+    st.caption(f"{len(_users)}명 · 재고금액 합계 {fmt(sum(_by[u]['amt'] for u in _users))}원 "
+               "— 👆 사용자 행을 누르면 그 사람 재고가 아래에 펼쳐지고 수량을 고칠 수 있습니다.")
+    try:
+        _sel = list(_ev.selection.rows)
+    except Exception:
+        _sel = []
+    if not _sel or _sel[0] >= len(_users):
+        return
+    _u = _users[_sel[0]]
+    _name = _nm.get(_u, _u)
+
+    # 상품번호 단위로 묶는다 — 수정은 adjust_stock(보유자, 상품번호)로 FIFO라
+    #   같은 번호를 이름별로 나눠 보이면 한 줄 고친 게 다른 줄에서 빠진다.
+    _lots = get_inventory_lots(owner=_u)
+    _agg = {}
+    for l in _lots:
+        k = str(l['product_no'])
+        a = _agg.setdefault(k, {'name': str(l['product_name'] or ''), 'left': 0, 'in': 0,
+                                'cost': 0, 'sq': 1, 'old': str(l['received_at']), 'n': 0})
+        a['left'] += int(l['qty_left'] or 0)
+        a['in'] += int(l['qty_in'] or 0)
+        a['cost'] = int(l['unit_cost'] or 0) or a['cost']      # 최근 입고 단가(1개)
+        a['sq'] = max(1, int(l['split_qty'] or 1))
+        a['n'] += 1
+    _keys = sorted(_agg, key=lambda k: _agg[k]['old'])
+    with st.container(border=True):
+        st.markdown(f"**📦 {_name} ({_u}) 재고 — {len(_keys)}종 · "
+                    f"{sum(_agg[k]['left'] for k in _keys)}개 · "
+                    f"{fmt(sum(_agg[k]['left'] * _agg[k]['cost'] for k in _keys))}원**")
+        _base = [{
+            '상품번호': k, '상품명': _agg[k]['name'][:40],
+            '소분': _agg[k]['sq'], '입고 건수': _agg[k]['n'],
+            '최초입고': _agg[k]['old'],
+            '구입가(1개)': _agg[k]['cost'],
+            '장부 수량': _agg[k]['left'],
+            '실제 수량': _agg[k]['left'],
+        } for k in _keys]
+        _ed = st.data_editor(
+            pd.DataFrame(_base), use_container_width=True, hide_index=True,
+            key=f"usb_ed_{_u}",
+            disabled=[c for c in _base[0] if c != '실제 수량'],
+            column_config={
+                '실제 수량': st.column_config.NumberColumn(
+                    '실제 수량 ✏️', min_value=0, step=1, format='%d',
+                    help='세어 본 실제 개수(소분 단위). 0이면 전부 뺍니다.'),
+                '구입가(1개)': st.column_config.NumberColumn('구입가(1개)', format='%d'),
+            })
+        _chg = []
+        for b, r in zip(_base, _ed.to_dict('records')):
+            _new = int(r.get('실제 수량') or 0)
+            if _new != b['장부 수량']:
+                _chg.append((b, _new - b['장부 수량']))
+        st.caption("**수량은 소분 단위(판매 1개)**입니다. 줄이면 오래된 입고분부터 빠지고, "
+                   "늘리면 '관리자 수동 입고'로 새 입고가 생깁니다(구입가는 최근 입고 단가). "
+                   "새 상품을 넣거나 입고를 통째로 취소하려면 아래 **🛠 재고 고치기**를 쓰세요.")
+        if not _chg:
+            return
+        st.warning("바뀌는 재고: " + " · ".join(
+            f"**{b['상품명'][:18]}** {b['장부 수량']}→{b['장부 수량'] + d}개 "
+            f"({'+' if d > 0 else ''}{d})" for b, d in _chg))
+        _why = st.text_input("수정 사유 (필수)", key=f"usb_why_{_u}",
+                             placeholder="예: 11/30 실사 — 파손 1개 / 세어 보니 2개 더 있음")
+        if st.button(f"💾 {_name} 재고 {len(_chg)}건 수정 저장", type="primary",
+                     key=f"usb_go_{_u}", disabled=not _why.strip()):
+            from db_inventory import adjust_stock
+            _ok, _bad = 0, []
+            for b, d in _chg:
+                _r = adjust_stock(_u, b['상품번호'], d, _why.strip(), by=USERNAME,
+                                  product_name=_agg[b['상품번호']]['name'],
+                                  unit_cost=b['구입가(1개)'] * b['소분'],
+                                  split_qty=b['소분'], paid=0)
+                if _r.get('ok'):
+                    _ok += 1
+                else:
+                    _bad.append(f"{b['상품명'][:18]}: {_r.get('msg')}")
+            st.session_state['_usb_msg'] = (
+                not _bad, f"✅ {_name} 재고 {_ok}건 수정" + (" · ❌ " + " / ".join(_bad) if _bad else ""))
+            st.rerun()
 
 
 #: 사용자가 직접 넣은 입고 표시 — 본인이 취소할 수 있는 입고를 가려내는 데 쓴다
