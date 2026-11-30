@@ -36,6 +36,36 @@ def _pay_by_deposit(ds, username, amount, by=''):
     return int((_r or {}).get('balance') or _dep.balance(username))
 
 
+def _shortfall_pay(username, name, bal, key, by=''):
+    """예치금 부족분(마이너스 잔액) 🏦 계좌입금 확인 — 받은 돈을 예치 입금으로 올려 잔액을 채운다.
+
+    예치금으로 차감하다 잔액이 마이너스가 된 날은 청구서가 이미 '입금완료'라
+    미입금 목록에 안 잡힌다. 그 모자란 돈을 계좌로 받으면 여기서 확인한다(11/30).
+    """
+    if bal >= 0:
+        return
+    _need = -int(bal)
+    st.markdown(f"**🏦 부족분 계좌입금 확인** — 예치금이 **{fmt(_need)}원** 모자랍니다 "
+                "(아직 받지 못한 돈)")
+    _c1, _c2, _c3, _c4 = st.columns([1.2, 1.1, 1.8, 1.2])
+    _amt = _c1.number_input("입금액", min_value=0, step=1000, value=_need,
+                            key=f"sf_amt_{key}", help="더 받았으면 남는 돈은 예치금으로 쌓입니다.")
+    _d = _c2.date_input("입금일", value=date.today(), key=f"sf_d_{key}")
+    _memo = _c3.text_input("메모", key=f"sf_memo_{key}", placeholder="예: 신한 김미진")
+    with _c4:
+        st.write("")
+        if st.button("🏦 계좌입금 확인", type="primary", use_container_width=True,
+                     key=f"sf_go_{key}", disabled=int(_amt) <= 0):
+            _r = _dep.charge(username, int(_amt), tx_date=str(_d),
+                             memo=(str(_memo or '').strip() or '부족분 계좌입금'), by=by)
+            if _r.get('ok'):
+                st.toast(f"✅ {name} {fmt(int(_amt))}원 계좌입금 — 예치금 잔액 "
+                         f"{fmt(int(_r.get('balance') or 0))}원", icon="🏦")
+                st.rerun()
+            else:
+                st.error(_r.get('msg') or '실패')
+
+
 def _is_dep_user(username):
     """예치금 원장에 한 줄이라도 있으면 예치금 사용자 — 청구는 예치금에서 빼는 게 기본."""
     try:
@@ -421,6 +451,8 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
     # 잔액 숫자만으론 '언제 넣고 어디에 빠졌나'를 못 본다 — 카드 바로 아래에서 편다.
     #   (내역은 맨 아래에도 있지만 기간으로 잘려 잔액과 안 맞아 보이고, 청구 내역을
     #    한참 내려가야 했다) 여기는 잔액과 맞도록 전체 기간.
+    if not _ro and _bal < 0:
+        _shortfall_pay(_u, _name, _bal, key=f"top_{_u}", by=USERNAME)
     if m5.toggle("📜 예치 내역 펼치기", key=f"sbu_balx_{_u}"):
         with st.expander(f"💳 {_name} 예치 내역 (전체 기간) · 현재 잔액 {fmt(_bal)}원",
                          expanded=True):
@@ -483,6 +515,10 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
             elif _chg_day.get(_sd):
                 _line += f"  ·  이날 예치금 입금 {fmt(_chg_day[_sd])}원"
             (st.success if not _left_amt else st.warning)(_line)
+            # 마이너스로 끝난 날이 여럿이면 가장 최근 날에만 (부족분은 지금 잔액 하나다)
+            if (not _ro and _dd and _bal < 0
+                    and _sd == max((k for k, v in _bal_after.items() if v < 0), default='')):
+                _shortfall_pay(_u, _name, _bal, key=f"day_{_u}_{_sd}", by=USERNAME)
             _receipt_original(_sd, _u, _name)
 
     # 💳 예치금 입금·차감·적립 — 같은 기간, 같은 사람
