@@ -215,6 +215,45 @@ def _tab_fee_billing(USERNAME):
         else:
             st.caption("그달 발송 기록이 없습니다.")
 
+        # 🔎 상품으로 찾기 — "이 상품 이달에 몇 번 보냈나"를 날짜를 하나씩 열지 않고 본다
+        _kw = st.text_input("🔎 상품 검색 (상품명·옵션·상품번호 일부)", key=f"fb_det_q_{_ym}_{_u2}",
+                            placeholder="예: 페이퍼타올, 프로쉬")
+        if _kw.strip() and _dd:
+            from db import get_dispatched_orders_with_details
+            _toks = [t.lower() for t in _kw.split() if t.strip()]
+            _hits = []
+            for _r in _dd:
+                try:
+                    _orders = get_dispatched_orders_with_details(_u2, _r['날짜']) or []
+                except Exception as _e:
+                    st.caption(f"{_r['날짜']} 조회 실패: {_e}")
+                    continue
+                for o in _orders:
+                    _hay = ' '.join(str(o.get(k) or '') for k in
+                                    ('product_name', 'option_info', 'product_no',
+                                     'costco_no', 'order_no')).lower()
+                    if all(t in _hay for t in _toks):
+                        _hits.append({
+                            '발송일': _r['날짜'],
+                            '상품명': str(o.get('product_name') or '')[:40],
+                            '옵션': str(o.get('option_info') or '')[:24],
+                            '수량': int(o.get('qty') or 1),
+                            '수취인': str(o.get('recipient') or '')[:10],
+                            '송장번호': str(o.get('tracking_no') or ''),
+                            '택배사': str(o.get('courier') or ''),
+                            '주문번호': str(o.get('order_no') or ''),
+                        })
+            if _hits:
+                st.markdown(f"**'{_kw.strip()}'** — {_ym} 발송 **{len(_hits)}건** · "
+                            f"수량 합계 **{sum(h['수량'] for h in _hits)}개** · "
+                            f"{len({h['발송일'] for h in _hits})}일")
+                st.dataframe(pd.DataFrame(_hits), use_container_width=True, hide_index=True,
+                             column_config={'수량': st.column_config.NumberColumn('수량', format='%d')})
+            else:
+                st.caption(f"{_ym}에 '{_kw.strip()}' 상품 발송 기록이 없습니다.")
+        elif _kw.strip():
+            st.caption("그달 발송 기록이 없어 검색할 내용이 없습니다.")
+
     _tab_ship_per_order(USERNAME, dmap, _ym, _last, [r['_u'] for r in _recs])
 
 
