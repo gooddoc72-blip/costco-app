@@ -137,6 +137,7 @@ def _tab_fee_billing(USERNAME):
 
     if not _rows:
         st.info(f"{_ym} 발송 기록도 입력된 부자재비도 없습니다.")
+        _product_sender_search(dmap)
         return
 
     _rows.sort(key=lambda r: -r['합계'])
@@ -255,6 +256,81 @@ def _tab_fee_billing(USERNAME):
             st.caption("그달 발송 기록이 없어 검색할 내용이 없습니다.")
 
     _tab_ship_per_order(USERNAME, dmap, _ym, _last, [r['_u'] for r in _recs])
+    _product_sender_search(dmap)
+
+
+def _product_sender_search(dmap):
+    """🔎 특정 상품을 **누가** 보냈나 — 전체 판매자 × 기간을 한 번에 찾는다.
+
+    날짜별 발송 내역의 상품 검색은 판매자 한 명·한 달만 본다. "이 상품 보낸
+    사람이 누구누구냐"는 판매자를 하나씩 바꿔 가며 찾을 수밖에 없었다.
+    """
+    from datetime import date as _date, timedelta as _td
+    from db_dispatch_log import search_dispatched
+
+    with st.expander("🔎 상품으로 발송한 사용자 찾기 (전체 판매자)", expanded=False):
+        c1, c2, c3 = st.columns([2.4, 1, 1])
+        _kw = c1.text_input("상품명·옵션·상품번호 일부 (띄어 쓰면 모두 포함)",
+                            key="fb_psearch_q", placeholder="예: 페이퍼타올, 프로쉬 라즈베리")
+        _d1 = c2.date_input("시작일", value=_date.today() - _td(days=90), key="fb_psearch_d1")
+        _d2 = c3.date_input("종료일", value=_date.today(), key="fb_psearch_d2")
+        _toks = [t for t in (_kw or '').split() if t.strip()]
+        if not _toks:
+            st.caption("상품명을 넣으면 그 기간에 이 상품을 발송한 판매자와 건별 내역이 나옵니다.")
+            return
+        _hits = []
+        _errs = []
+        with st.spinner("판매자별 발송 기록을 찾는 중..."):
+            for u in _sellers():
+                try:
+                    for o in search_dispatched(u, _toks, str(_d1), str(_d2)):
+                        o['_u'] = u
+                        _hits.append(o)
+                except Exception as _e:
+                    _errs.append(f"{dmap.get(u, u)}: {_e}")
+        if _errs:
+            st.caption("⚠️ 조회 실패 — " + " · ".join(_errs[:5]))
+        _q = ' '.join(_toks)
+        if not _hits:
+            st.info(f"{_d1} ~ {_d2}에 '{_q}' 상품을 발송한 기록이 없습니다.")
+            return
+
+        _sum = {}
+        for o in _hits:
+            s = _sum.setdefault(o['_u'], {'건수': 0, '수량': 0, '날짜': set()})
+            s['건수'] += 1
+            s['수량'] += int(o.get('qty') or 1)
+            s['날짜'].add(str(o.get('dispatched_at') or ''))
+        _srows = [{
+            '판매자': dmap.get(u, u), '아이디': u,
+            '발송건수': s['건수'], '수량': s['수량'], '발송일수': len(s['날짜']),
+            '처음 발송': min(s['날짜']), '마지막 발송': max(s['날짜']),
+        } for u, s in sorted(_sum.items(), key=lambda kv: -kv[1]['수량'])]
+        st.markdown(f"**'{_q}'** — {_d1} ~ {_d2} · 판매자 **{len(_srows)}명** · "
+                    f"발송 **{len(_hits)}건** · 수량 **{sum(r['수량'] for r in _srows)}개**")
+        st.dataframe(pd.DataFrame(_srows), use_container_width=True, hide_index=True,
+                     column_config={_k: st.column_config.NumberColumn(_k, format='%d')
+                                    for _k in ('발송건수', '수량', '발송일수')})
+
+        _pick = st.selectbox("건별 내역", ['전체'] + [r['아이디'] for r in _srows],
+                             format_func=lambda u: '전체 판매자' if u == '전체' else dmap.get(u, u),
+                             key="fb_psearch_u")
+        _det = [o for o in _hits if _pick == '전체' or o['_u'] == _pick]
+        st.dataframe(pd.DataFrame([{
+            '발송일': str(o.get('dispatched_at') or ''),
+            '판매자': dmap.get(o['_u'], o['_u']),
+            '상품명': str(o.get('product_name') or '')[:40],
+            '옵션': str(o.get('option_info') or '')[:24],
+            '수량': int(o.get('qty') or 1),
+            '수취인': str(o.get('recipient') or '')[:10],
+            '송장번호': str(o.get('tracking_no') or ''),
+            '택배사': str(o.get('courier') or ''),
+            '주문번호': str(o.get('order_no') or ''),
+        } for o in sorted(_det, key=lambda x: str(x.get('dispatched_at') or ''), reverse=True)]),
+            use_container_width=True, hide_index=True,
+            column_config={'수량': st.column_config.NumberColumn('수량', format='%d')})
+        st.caption("판매자마다 최대 500건까지 보여 줍니다. 코스트코 온라인몰 직배송은 "
+                   "발송 기록이 없어 나오지 않습니다.")
 
 
 def _tab_ship_per_order(USERNAME, dmap, ym, last_day, users):

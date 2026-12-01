@@ -413,6 +413,46 @@ def get_dispatched_orders_with_details(username: str, dispatched_at: str,
     return [dict(r) for r in rows]
 
 
+def search_dispatched(username: str, tokens: list, date_from: str, date_to: str,
+                      limit: int = 500) -> list:
+    """기간 안 발송 기록 중 상품명·옵션·상품번호·주문번호에 단어가 **모두** 들어간 건.
+
+    '이 상품 누가 보냈나'를 사용자마다 날짜를 하나씩 열지 않고 찾으려고 만든 조회
+    (포장 관리 › 🔎 상품으로 발송한 사용자 찾기). 읽기만 한다.
+    """
+    conn = get_user_db(username)
+    try:
+        _ensure_table(conn)
+        try:
+            conn.execute("SELECT product_name, option_info, product_no, qty, recipient "
+                         "FROM order_history LIMIT 1")
+            _hay = ("(COALESCE(oh.product_name, dl.product_name, '') || ' ' || "
+                    "COALESCE(oh.option_info, '') || ' ' || COALESCE(oh.product_no, '') || ' ' || "
+                    "dl.order_no)")
+            sql = """SELECT dl.dispatched_at, dl.order_no, dl.tracking_no, dl.courier,
+                        COALESCE(oh.recipient, dl.recipient) AS recipient,
+                        COALESCE(oh.product_name, dl.product_name) AS product_name,
+                        COALESCE(oh.option_info, '') AS option_info,
+                        COALESCE(oh.qty, 1) AS qty
+                      FROM dispatch_log dl
+                      LEFT JOIN order_history oh ON dl.order_no = oh.order_no
+                      WHERE dl.dispatched_at BETWEEN ? AND ?"""
+        except Exception:
+            _hay = "(COALESCE(dl.product_name, '') || ' ' || dl.order_no)"
+            sql = """SELECT dl.dispatched_at, dl.order_no, dl.tracking_no, dl.courier,
+                        dl.recipient, dl.product_name, '' AS option_info, 1 AS qty
+                      FROM dispatch_log dl WHERE dl.dispatched_at BETWEEN ? AND ?"""
+        params = [date_from, date_to]
+        for t in tokens:
+            sql += " AND LOWER(" + _hay + ") LIKE ?"
+            params.append('%' + str(t).lower() + '%')
+        sql += " ORDER BY dl.dispatched_at DESC, dl.id DESC LIMIT ?"
+        params.append(int(limit))
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+
+
 def get_online_orders_with_details(username: str, settle_date: str, exclude=()) -> list:
     """코스트코 온라인몰 직배송 주문 — 그날(정산일) 표시된 것, get_dispatched_orders_with_details와 같은 키.
 
