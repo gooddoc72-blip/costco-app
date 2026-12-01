@@ -2895,9 +2895,45 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
     _un = list(alloc.get('unmatched_orders') or [])
     if not _un:
         return
-    with st.expander(f"📋 영수증에 없는 발송건 {len(_un)}건 — 무엇이었는지 고르세요",
-                     expanded=True):
-        st.caption("발송은 됐는데 그날 영수증에서 상품을 못 찾은 건입니다. "
+    # 실제로 보냈나 — 발송 기록(dispatch_log)에서 확인한다.
+    #   '📦 일일주문 기준'(그날 발송 기록이 없으면 기본값)으로 돌리면 여기 오는 건
+    #   **수집만 된 주문**이라 아직 안 보낸 것도 섞인다. 그런데 제목이 '발송건'이라
+    #   안 보낸 주문을 보낸 걸로 알고 처리할 뻔했다(12/1).
+    _disp_at = {}
+    try:
+        from db_core import get_user_db as _gud
+        _by_u = {}
+        for _o in _un:
+            _by_u.setdefault(str(_o.get('username') or ''), set()).add(str(_o.get('order_no') or ''))
+        for _u9, _onos9 in _by_u.items():
+            _onos9 = [o for o in _onos9 if o]
+            if not _u9 or not _onos9:
+                continue
+            _c9 = _gud(_u9)
+            try:
+                for _i in range(0, len(_onos9), 400):
+                    _ch = _onos9[_i:_i + 400]
+                    for _r9 in _c9.execute(
+                            "SELECT order_no, MIN(substr(dispatched_at,1,10)) AS d FROM dispatch_log "
+                            "WHERE order_no IN (%s) GROUP BY order_no" % ','.join('?' * len(_ch)), _ch):
+                        _disp_at[(_u9, str(_r9[0]))] = str(_r9[1] or '')
+            finally:
+                _c9.close()
+        _disp_ok = True
+    except Exception:
+        _disp_ok = False
+    _n_nodisp = (sum(1 for _o in _un if (str(_o.get('username') or ''), str(_o.get('order_no') or ''))
+                     not in _disp_at) if _disp_ok else 0)
+    _ttl = (f"📋 영수증에 없는 주문 {len(_un)}건 — 그중 **발송 기록 없음 {_n_nodisp}건**"
+            if _n_nodisp else f"📋 영수증에 없는 발송건 {len(_un)}건 — 무엇이었는지 고르세요")
+    with st.expander(_ttl, expanded=True):
+        if _n_nodisp:
+            st.warning(f"⚠️ **{_n_nodisp}건은 발송 기록이 없습니다** (발송일 칸 '❌ 미발송'). "
+                       "정산 기준이 **📦 일일주문 기준**이면 그날 **수집한 주문**을 맞추므로 "
+                       "아직 안 보낸 주문도 여기 뜹니다. **안 보낸 건은 처리하지 말고 그대로 "
+                       "두세요** — 청구되지 않고, 실제로 보낸 날 다시 정산됩니다. "
+                       "그날 발송한 것만 맞추려면 위 정산 기준을 **🚚 발송건 기준**으로 바꾸세요.")
+        st.caption("그날 영수증에서 상품을 못 찾은 건입니다. 실제 발송한 건은 "
                    "**그대로 두면 청구에서 빠집니다.** 건별로 처리를 고르세요.")
         # 재고 현황 — 상품별로 누가 몇 개 갖고 있나.
         try:
@@ -3047,7 +3083,10 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                 '판매자': dmap.get(str(_o.get('username') or ''),
                                 str(_o.get('username') or '')),
                 '발송일': ('📌 ' + str(_o.get('carried_from'))[5:]
-                         if _o.get('carried_from') else ''),
+                         if _o.get('carried_from') else
+                         (str(_disp_at.get((str(_o.get('username') or ''),
+                                            str(_o.get('order_no') or '')), ''))[5:]
+                          or ('❌ 미발송' if _disp_ok else ''))),
                 '주문번호': str(_o.get('order_no') or ''),
                 '수취인': str(_o.get('recipient') or ''),
                 '상품명': str(_o.get('product_name') or '')[:38],
