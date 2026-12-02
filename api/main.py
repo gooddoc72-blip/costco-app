@@ -391,3 +391,7 @@ app.include_router(_scan_router)
 # ── 사진으로 네이버 등록 (새 화면 /m/naver-register) ──
 from api.naver_reg import router as _nreg_router  # noqa: E402
 app.include_router(_nreg_router)
+
+# ── 상품별 발송조회 (새 화면 /m/dispatch-search 백엔드, 읽기 전용) ──
+from api.dispatch_search import router as _dsearch_router  # noqa: E402
+app.include_router(_dsearch_router)

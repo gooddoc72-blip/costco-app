@@ -426,26 +426,34 @@ def search_dispatched(username: str, tokens: list, date_from: str, date_to: str,
         try:
             conn.execute("SELECT product_name, option_info, product_no, qty, recipient "
                          "FROM order_history LIMIT 1")
+            # 코스트코번호는 daily_orders에만 있다(없는 DB도 있어 있을 때만 조인)
+            _cols = {r[1] for r in conn.execute("PRAGMA table_info(daily_orders)")}
+            _cno = 'costco_no' in _cols and 'order_no' in _cols
+            _csel = "COALESCE(dord.costco_no, '')" if _cno else "''"
+            _cjoin = (" LEFT JOIN (SELECT order_no, MAX(COALESCE(costco_no,'')) AS costco_no "
+                      "FROM daily_orders WHERE COALESCE(order_no,'')<>'' GROUP BY order_no) dord "
+                      "ON dl.order_no = dord.order_no" if _cno else "")
             _hay = ("(COALESCE(oh.product_name, dl.product_name, '') || ' ' || "
                     "COALESCE(oh.option_info, '') || ' ' || COALESCE(oh.product_no, '') || ' ' || "
-                    "dl.order_no)")
+                    + _csel + " || ' ' || dl.order_no)")
             sql = """SELECT dl.dispatched_at, dl.order_no, dl.tracking_no, dl.courier,
                         COALESCE(oh.recipient, dl.recipient) AS recipient,
                         COALESCE(oh.product_name, dl.product_name) AS product_name,
                         COALESCE(oh.option_info, '') AS option_info,
-                        COALESCE(oh.qty, 1) AS qty
+                        COALESCE(oh.qty, 1) AS qty, """ + _csel + """ AS costco_no
                       FROM dispatch_log dl
-                      LEFT JOIN order_history oh ON dl.order_no = oh.order_no
+                      LEFT JOIN order_history oh ON dl.order_no = oh.order_no""" + _cjoin + """
                       WHERE dl.dispatched_at BETWEEN ? AND ?"""
         except Exception:
             _hay = "(COALESCE(dl.product_name, '') || ' ' || dl.order_no)"
             sql = """SELECT dl.dispatched_at, dl.order_no, dl.tracking_no, dl.courier,
-                        dl.recipient, dl.product_name, '' AS option_info, 1 AS qty
+                        dl.recipient, dl.product_name, '' AS option_info, 1 AS qty, '' AS costco_no
                       FROM dispatch_log dl WHERE dl.dispatched_at BETWEEN ? AND ?"""
         params = [date_from, date_to]
         for t in tokens:
-            sql += " AND LOWER(" + _hay + ") LIKE ?"
-            params.append('%' + str(t).lower() + '%')
+            sql += " AND LOWER(" + _hay + ") LIKE ? ESCAPE '!'"
+            _t = str(t).lower().replace('!', '!!').replace('%', '!%').replace('_', '!_')
+            params.append('%' + _t + '%')
         sql += " ORDER BY dl.dispatched_at DESC, dl.id DESC LIMIT ?"
         params.append(int(limit))
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
