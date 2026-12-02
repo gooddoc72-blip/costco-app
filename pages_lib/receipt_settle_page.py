@@ -1381,6 +1381,14 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                         if (r.get('username'), r.get('order_no')) not in _seen_k]
         except Exception:
             pass
+        # 정산·청구에서 품목을 고친 건(재고 보유자 등) — 자동매칭이 되돌리지 않게 다시 얹는다
+        try:
+            import settle_edit as _se
+            _seen_k = {(r.get('username'), r.get('order_no')) for r in _sticky}
+            _sticky += [r for r in _se.pinned_rows(str(d_day))
+                        if (r.get('username'), r.get('order_no')) not in _seen_k]
+        except Exception as _e:
+            st.warning(f"⚠️ 정산·청구에서 고친 건을 불러오지 못했습니다: {_e}")
         if _sticky:
             # 사람이 고친 행(_edited)은 자동매칭 결과를 **덮어쓴다.** 예전엔 같은 주문이
             # 자동으로 다시 붙으면 고친 값이 버려져, 금액·코스트코번호를 고쳐도

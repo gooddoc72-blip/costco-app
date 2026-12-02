@@ -148,6 +148,10 @@ def run_match(d, by='', carry_days=0):
         sticky = list(_ds.get_draft(d) or [])
     except Exception:
         pass
+    # 정산·청구에서 품목을 고친 건 — 자동매칭이 되돌리지 않게 다시 얹는다
+    import settle_edit as _se
+    _seen = {_key(r) for r in sticky}
+    sticky += [r for r in _se.pinned_rows(d) if _key(r) not in _seen]
     if sticky:
         edited = {_key(r): r for r in sticky if r.get('_edited')}
         for ar in alloc['rows']:

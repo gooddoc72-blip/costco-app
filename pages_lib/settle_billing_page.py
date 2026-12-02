@@ -846,7 +846,7 @@ def _render_items_detail(ds, invs, dmap, ded=None, by='', box=None, readonly=Fal
             # 팩 하나당 얼마를 덜 냈는지로 환산해야 팩단가와 나란히 읽힌다.
             _dunit = max(0, _list - _paid_unit) if (_list and _paid_unit) else 0
             _rows.append({
-                '삭제': False,
+                '선택': False,
                 '근거': _ds.SOURCE_LABEL.get(it['source'], it['source']),
                 '상품명': str(it['product_name'])[:44],
                 '코스트코번호': it['product_no'],
@@ -858,7 +858,7 @@ def _render_items_detail(ds, invs, dmap, ded=None, by='', box=None, readonly=Fal
                 '주문번호': it['order_no'],
                 '_id': int(it['id']),
             })
-        _cfg = {'삭제': st.column_config.CheckboxColumn('삭제'), '_id': None,
+        _cfg = {'선택': st.column_config.CheckboxColumn('선택', help='고치거나 뺄 품목을 체크하세요'), '_id': None,
                 '정가': st.column_config.NumberColumn(
                     '정가', format='%d', help='영수증에 찍힌 할인 전 단가. '
                                             '0이면 그 날짜 영수증에서 이 상품을 못 찾은 것입니다.'),
@@ -874,10 +874,10 @@ def _render_items_detail(ds, invs, dmap, ded=None, by='', box=None, readonly=Fal
         if readonly:
             # 사용자 본인 화면 — 같은 표를 보여 주되 고치는 버튼은 없다
             st.dataframe(pd.DataFrame([{k: v for k, v in r.items()
-                                        if k not in ('삭제', '_id')} for r in _rows]),
+                                        if k not in ('선택', '_id')} for r in _rows]),
                          use_container_width=True, hide_index=True,
                          column_config={k: v for k, v in _cfg.items()
-                                        if k not in ('삭제', '_id')})
+                                        if k not in ('선택', '_id')})
         elif _paid:
             # 입금완료 건은 금액이 잠긴다 — 받은 돈과 청구액이 달라지면 무엇을
             # 받은 것인지 설명할 수 없다. 되돌리려면 '입금완료 취소'가 먼저다.
@@ -904,23 +904,37 @@ def _render_items_detail(ds, invs, dmap, ded=None, by='', box=None, readonly=Fal
                              "이제 품목을 뺄 수 있습니다.", icon="✅")
                     st.rerun()
             st.dataframe(pd.DataFrame([{k: v for k, v in r.items()
-                                        if k not in ('삭제', '_id')} for r in _rows]),
+                                        if k not in ('선택', '_id')} for r in _rows]),
                          use_container_width=True, hide_index=True,
                          column_config={k: st.column_config.NumberColumn(k, format='%d')
                                         for k in ('팩단가', '금액')})
         else:
             _ed = st.data_editor(pd.DataFrame(_rows), use_container_width=True,
-                                 hide_index=True, key=f"sb_items_ed_{ds}_{_u}",
+                                 hide_index=True, key=f"sb_items_ed_{ds}_{_u}_{st.session_state.get(f'_sb_edit_v_{ds}_{_u}', 0)}",
                                  disabled=_dis, column_config=_cfg)
-            _pick = [int(r['_id']) for r in _ed.to_dict('records') if r.get('삭제')]
+            _pick = [int(r['_id']) for r in _ed.to_dict('records') if r.get('선택')]
+            _emsg = st.session_state.pop(f'_sb_edit_msg_{ds}_{_u}', None)
+            if _emsg:
+                st.success(_emsg)
+            _how = _ED_DEL
             if _pick:
-                _sum = sum(int(r['금액']) for r in _ed.to_dict('records') if r.get('삭제'))
+                _how = st.radio(f"✏️ 선택한 {len(_pick)}개 품목을 어떻게 할까요?",
+                                [_ED_STK, _ED_RCT, _ED_AMT, _ED_DEL], horizontal=True,
+                                key=f"sb_items_how_{ds}_{_u}")
+            else:
+                st.caption("품목을 체크하면 **재고 보유자 변경 · 영수증 품목으로 · 금액 지정 · 청구에서 "
+                           "빼기**를 여기서 바로 할 수 있습니다.")
+            if _pick and _how != _ED_DEL:
+                _edit_items_panel(ds, _u, [it for it in items if int(it['id']) in set(_pick)],
+                                  _inv, dmap, by, _how)
+            if _pick and _how == _ED_DEL:
+                _sum = sum(int(r['금액']) for r in _ed.to_dict('records') if r.get('선택'))
                 st.warning(
                     f"🗑 **{len(_pick)}개 품목 · {fmt(_sum)}원**을 청구에서 뺍니다. "
                     "그 주문은 **영수증 정산에서 다시 매칭 대상**이 되고, 주문 구입가도 "
                     "정산 전 값으로 되돌아갑니다.")
-            if st.button(f"🗑 선택 품목 삭제 ({len(_pick)}개)", key=f"sb_items_del_{ds}_{_u}",
-                         disabled=not _pick):
+            if _pick and _how == _ED_DEL and st.button(
+                    f"🗑 선택 품목 삭제 ({len(_pick)}개)", key=f"sb_items_del_{ds}_{_u}"):
                 _n = _ds.delete_items_by_id(_pick)
                 st.success(f"✅ {_n}개 품목을 뺐습니다 — 관리자 › 영수증 정산에서 "
                            f"**{ds}** 를 열어 다시 매칭하세요.")
@@ -1018,6 +1032,145 @@ def _render_items_detail(ds, invs, dmap, ded=None, by='', box=None, readonly=Fal
         if _n_miss:
             st.caption(f"⚠️ {_n_miss}개 품목은 그 날짜 영수증에서 못 찾았습니다 "
                        "(재고 출고·온라인몰·직접청구는 영수증 줄이 없는 것이 정상입니다).")
+
+
+_ED_STK, _ED_RCT = "📦 재고 보유자 변경", "🧾 영수증 품목으로"
+_ED_AMT, _ED_DEL = "✍️ 금액 직접 지정", "🗑 청구에서 빼기"
+
+
+def _edit_items_panel(ds, u, picked, inv, dmap, by, how):
+    """정산된 품목 고치기 — 영수증 정산으로 가지 않고 그 자리에서(settle_edit).
+
+    미리보기는 실제로 해 보고 되돌린 값이라 저장 결과와 같다. 저장은 전부 되거나
+    전부 안 된다(재고·예치금·청구가 따로 놀지 않게).
+    """
+    import settle_edit as _se
+    import db_inventory as _inv2
+    _ids = "_".join(str(i['id']) for i in picked)
+    _k = f"{ds}_{u}_{abs(hash(_ids))}"
+    specs = []
+    if how == _ED_STK:
+        try:
+            _all = _inv2.get_stock_summary() or []
+        except Exception as e:
+            st.error(f"재고를 읽지 못했습니다: {e}")
+            return
+        _nos = {str(i['product_no'] or '') for i in picked}
+        _sno = ''
+        if len(picked) == 1:
+            _sno = st.text_input("재고 상품번호", value=str(picked[0]['product_no'] or ''),
+                                 key=f"se_no_{_k}",
+                                 help="재고가 다른 번호로 들어가 있으면 그 번호로 바꾸세요").strip()
+            _nos = {_sno}
+        _have = {}
+        for r in _all:
+            if str(r['product_no']) in _nos:
+                a = _have.setdefault(str(r['owner']), [0, 0])
+                a[0] += int(r['qty_left'] or 0)
+                a[1] = max(a[1], int(r['unit_cost'] or 0))
+        _opts = [''] + sorted((o for o in _have if o != u), key=lambda o: -_have[o][0]) + [u]
+
+        def _lab(o):
+            if not o:
+                return "— 보유자 선택 —"
+            h = _have.get(o)
+            return (f"{dmap.get(o, o)}{' (본인)' if o == u else ''}"
+                    + (f" · 남은 {h[0]}개" + (f" · 구입가 {fmt(h[1])}원" if len(picked) == 1 else "")
+                       if h else " · 남은 재고 없음"))
+        _own = st.selectbox("실제로 나간 재고의 보유자", _opts, format_func=_lab, key=f"se_own_{_k}")
+        if len(_opts) == 2:
+            st.caption("이 상품번호로 남은 **다른 사람 재고가 없습니다** — 재고 관리에서 먼저 입고하거나 "
+                       "재고 상품번호를 확인하세요.")
+        _amt = None
+        if len(picked) == 1 and st.toggle("청구액 직접 적기", key=f"se_amton_{_k}",
+                                          help="끄면 구입가(할인가로 산 남의 재고는 개당 +1,000원), "
+                                               "본인이 낸 재고는 0원으로 자동 계산합니다."):
+            _amt = int(st.number_input("청구액(이 주문 전체)", min_value=0, step=100,
+                                       key=f"se_amt_{_k}"))
+        if not _own:
+            return
+        specs = [{'id': i['id'], 'mode': 'stock', 'owner': _own, 'amount': _amt,
+                  'stock_no': _sno or str(i['product_no'] or '')} for i in picked]
+    elif len(picked) != 1:
+        st.info("이 처리는 **품목 하나씩** 합니다 — 하나만 체크하세요.")
+        return
+    elif how == _ED_RCT:
+        _rc = {}
+        for r in (get_receipt_items_by_date(u, ds) or []):
+            _c = str(r.get('상품번호') or '').strip()
+            if _c and int(r.get('단가') or 0) > 0:
+                a = _rc.setdefault(_c, {'n': str(r.get('상품명') or ''), 'q': 0, 'p': int(r['단가'])})
+                a['q'] += int(r.get('수량') or 1)
+        if not _rc:
+            st.info(f"{ds} 에 저장된 영수증 품목이 없습니다.")
+            return
+        _c = st.selectbox(f"{ds} 영수증 품목", [''] + list(_rc), key=f"se_rc_{_k}",
+                          format_func=lambda c: "— 품목 선택 —" if not c else
+                          f"{_rc[c]['n'][:30]} · {c} · {fmt(_rc[c]['p'])}원 · 영수증 {_rc[c]['q']}개")
+        if not _c:
+            return
+        specs = [{'id': picked[0]['id'], 'mode': 'receipt', 'costco_no': _c,
+                  'unit_price': _rc[_c]['p'], 'receipt_qty': _rc[_c]['q']}]
+    else:
+        _a1, _a2 = st.columns([1, 2])
+        _amt = int(_a1.number_input("청구액(이 주문 전체)", min_value=0, step=100,
+                                    value=int(picked[0]['amount'] or 0), key=f"se_man_{_k}"))
+        _note = _a2.text_input("메모", key=f"se_manm_{_k}")
+        if _amt <= 0:
+            return
+        specs = [{'id': picked[0]['id'], 'mode': 'manual', 'amount': _amt, 'memo': _note}]
+
+    try:
+        res = _se.preview(specs, by=by)
+    except Exception as e:
+        st.error(f"미리보기 실패: {e}")
+        return
+    _nm = {int(i['id']): str(i['product_name'])[:24] for i in picked}
+    _bad = [r for r in res if r.get('err')]
+    _ok = [r for r in res if not r.get('err')]
+    for r in _bad:
+        st.error(f"❌ {_nm.get(int(r['id']), '')} — {r['err']}")
+    for r in _ok:
+        _what = f"{dmap.get(r['owner'], r['owner'])} 재고" if r['owner'] and r['owner'] != u else r['what']
+        st.markdown(f"- **{r['name'][:30]}** → {_what} · 청구 {fmt(r['before'])} → **{fmt(r['after'])}원**"
+                    + "".join(f"  \n  ⚠️ {w}" for w in r['warn']))
+    if not _ok:
+        return
+    _net = {}
+    for r in _ok:
+        for key, v in r['net'].items():
+            _net[key] = _net.get(key, 0) + v
+    _chg = sum(r['after'] - r['before'] for r in _ok)
+    st.info(f"**저장하면** {dmap.get(u, u)} 청구 {'+' if _chg >= 0 else '−'}{fmt(abs(_chg))}원"
+            + "".join(f" · {dmap.get(w, w)} {'재고' if t == 'stock' else '예치금'} "
+                      f"{'+' if v > 0 else '−'}{fmt(abs(v))}{'개' if t == 'stock' else '원'}"
+                      for (t, w), v in sorted(_net.items()) if v))
+    if _bad:
+        st.caption("고칠 수 없는 품목의 체크를 풀면 저장할 수 있습니다.")
+        return
+    _go = True
+    if str(inv.get('status') or '') == 'billed':
+        _go = st.checkbox("이미 청구한 날입니다 — 사용자가 본 청구액이 바뀌는 것을 확인했습니다",
+                          key=f"se_ok_{_k}")
+    if st.button(f"💾 {len(_ok)}개 품목 고치기 저장", type="primary", key=f"se_go_{_k}", disabled=not _go):
+        try:
+            _se.apply(specs, by=by, expect=[r['sig'] for r in _ok])
+        except _se.EditError as e:
+            st.error(f"저장하지 않았습니다 — {e}")
+            return
+        # 같은 창에서 열어 둔 영수증 정산 매칭이 옛 값으로 덮지 않게
+        _keys = {(r['username'], r['order_no']) for r in _ok}
+        _stk = st.session_state.get('rs_sticky') or {}
+        if _stk.get(str(ds)):
+            _stk[str(ds)] = [x for x in _stk[str(ds)]
+                             if (x.get('username'), x.get('order_no')) not in _keys]
+        st.session_state.pop('rs_alloc', None)
+        # 저장한 뒤 체크를 풀어 준다(표를 새로 그림)
+        _vk = f'_sb_edit_v_{ds}_{u}'
+        st.session_state[_vk] = int(st.session_state.get(_vk) or 0) + 1
+        st.session_state[f'_sb_edit_msg_{ds}_{u}'] = (
+            f"✅ {len(_ok)}개 품목을 고쳤습니다 — 청구액 {'+' if _chg >= 0 else '−'}{fmt(abs(_chg))}원")
+        st.rerun()
 
 
 def _receipt_price_map(items):
