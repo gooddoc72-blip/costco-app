@@ -9,6 +9,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.billing import require_admin, _names
+import dispatch_source as dsrc
+from db_core import get_auth_db
 from db_dispatch_log import search_dispatched
 
 router = APIRouter(prefix="/api/dsearch", tags=["dispatch-search"])
@@ -57,7 +59,7 @@ def summarize(hits: list, names: dict) -> dict:
 @router.get("")
 def search(q: str = Query("", max_length=80), date_from: Optional[date] = None,
            date_to: Optional[date] = None, username: str = "",
-           _: dict = Depends(require_admin)):
+           kind: str = "", _: dict = Depends(require_admin)):
     d2 = date_to or date.today()
     d1 = date_from or (d2 - timedelta(days=30))
     if d1 > d2:
@@ -82,8 +84,22 @@ def search(q: str = Query("", max_length=80), date_from: Optional[date] = None,
             r['name'] = names.get(u, u)
         hits += rows
     hits.sort(key=lambda r: str(r.get('dispatched_at') or ''), reverse=True)
+    conn = get_auth_db(row=True)
+    try:
+        # 어느 물건에서 나갔나(당일 영수증·본인 재고·타 사용자 재고…). 구분별 건수는 거르기 전에 센다.
+        dsrc.annotate(hits, names, conn)
+        kinds = [{'key': k, 'label': lb, 'n': sum(1 for h in hits if k in h['kinds'])}
+                 for k, lb in dsrc.KINDS]
+        kinds.append({'key': 'warn', 'label': '⚠️ 확인 필요', 'n': sum(1 for h in hits if h['warn'])})
+        kinds = [k for k in kinds if k['n'] or k['key'] == kind]
+        n_all = len(hits)
+        if kind:
+            hits = [h for h in hits if (h['warn'] if kind == 'warn' else kind in h['kinds'])]
+        rows = dsrc.add_receipt_lines(hits[:SHOW], conn)
+    finally:
+        conn.close()
     out = summarize(hits, names)
     out['n_products'] = len(out['products'])
     out['products'] = out['products'][:200]
     return {**out, 'q': q, 'date_from': str(d1), 'date_to': str(d2), 'total': len(hits),
-            'rows': hits[:SHOW], 'names': names, 'errors': errors, 'cut': cut}
+            'rows': rows, 'kinds': kinds, 'n_all': n_all, 'kind': kind, 'names': names, 'errors': errors, 'cut': cut}

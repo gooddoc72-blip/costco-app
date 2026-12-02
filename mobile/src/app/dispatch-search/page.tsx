@@ -18,16 +18,17 @@ export default function DispatchSearchPage() {
   const [from, setFrom] = useState(() => day(30));
   const [to, setTo] = useState(() => day(0));
   const [user, setUser] = useState('');
+  const [kind, setKind] = useState('');
   const [res, setRes] = useState<DsResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const seq = useRef(0);
 
-  const run = async (q2 = q, u2 = user, f2 = from, t2 = to) => {
+  const run = async (q2 = q, u2 = user, f2 = from, t2 = to, k2 = kind) => {
     const me = ++seq.current;            // 늦게 온 앞 검색 결과가 새 결과를 덮지 않게
     setLoading(true); setErr('');
     try {
-      const r = await dsearch(q2.trim(), f2, t2, u2);
+      const r = await dsearch(q2.trim(), f2, t2, u2, k2);
       if (me === seq.current) setRes(r);
     } catch (e: any) {
       if (me === seq.current) setErr(e.message || String(e));
@@ -44,6 +45,7 @@ export default function DispatchSearchPage() {
 
   const range = (n: number) => { const f = day(n), t = day(0); setFrom(f); setTo(t); run(q, user, f, t); };
   const pickProduct = (key: string) => { setQ(key); run(key); window.scrollTo(0, 0); };
+  const pickKind = (k: string) => { setKind(k); run(q, user, from, to, k); };
   const pickUser = (u: string) => { setUser(u); run(q, u); };
 
   return (
@@ -85,6 +87,12 @@ export default function DispatchSearchPage() {
               {res.q ? <b>‘{res.q}’</b> : <b>전체 상품</b>} · {res.date_from} ~ {res.date_to} · 판매자 <b>{res.sellers.length}명</b> ·
               발송 <b>{num(res.total)}건</b> · 수량 <b>{num(res.qty)}개</b>
             </div>
+            <div className="flex flex-wrap gap-1 text-xs">
+              {[{ key: '', label: '전체', n: res.n_all }, ...res.kinds].map(k =>
+                <button key={k.key} onClick={() => pickKind(k.key)}
+                  className={`border rounded-full px-3 py-1.5 ${kind === k.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700'}`}>
+                  {k.label} {num(k.n)}</button>)}
+            </div>
             {res.total === 0 && <div className="bg-white rounded-xl p-4 text-sm text-gray-500">이 조건의 발송 기록이 없습니다.</div>}
 
             {res.sellers.length > 0 && (
@@ -118,12 +126,20 @@ export default function DispatchSearchPage() {
             {res.rows.length > 0 && (
               <Box title={`🚚 건별 내역${res.total > res.rows.length ? ` (최근 ${res.rows.length}건만 표시)` : ''}`}>
                 <table className="w-full text-sm">
-                  <Head cols={['상품', '발송일', '판매자', '수량', '수취인', '송장', '주문번호']} />
+                  <Head cols={['상품', '발송일', '어디서 나갔나', '판매자', '수량', '수취인', '송장', '주문번호']} />
                   <tbody>{res.rows.map((r, i) => (
                     <tr key={i} className="border-t">
                       <td className="px-3 py-1.5 min-w-[180px]">{r.product_name}
                         {r.option_info && <div className="text-xs text-gray-500">{r.option_info}</div>}</td>
                       <Day v={r.dispatched_at} />
+                      <td className="px-2 py-1.5 text-xs min-w-[220px]">
+                        <div className="flex flex-wrap gap-1">{r.kinds.map(k =>
+                          <span key={k} className={`rounded px-1.5 py-0.5 ${TONE[k] || 'bg-gray-100 text-gray-600'}`}>
+                            {res.kinds.find(x => x.key === k)?.label || k}</span>)}</div>
+                        {r.detail.map((t, j) => <div key={j} className="text-gray-600">{t}</div>)}
+                        {r.receipt.map((t, j) => <div key={'r' + j} className="text-gray-500">🧾 {t}</div>)}
+                        {r.warn.map((t, j) => <div key={'w' + j} className="text-red-600">⚠️ {t}</div>)}
+                      </td>
                       <td className="px-2 whitespace-nowrap text-right">{r.name}</td>
                       <Num v={r.qty} />
                       <td className="px-2 whitespace-nowrap text-right">{r.recipient}</td>
@@ -133,7 +149,8 @@ export default function DispatchSearchPage() {
                 </table>
               </Box>)}
             <p className="text-xs text-gray-500">발송일은 송장 등록·발송 파일로 남은 기록 기준입니다. 코스트코 온라인몰 직배송은
-              나오지 않습니다. 나눠 보낸 주문의 수량은 한 번만 셉니다.</p>
+              나오지 않습니다. 나눠 보낸 주문의 수량은 한 번만 셉니다.
+              ‘당일 영수증’은 발송일과 정산에 적힌 영수증 날짜가 같은 건입니다(영수증 날짜를 따로 적지 않은 정산은 정산일을 씁니다).</p>
           </>
         )}
       </main>
@@ -141,6 +158,11 @@ export default function DispatchSearchPage() {
     </>
   );
 }
+
+const TONE: Record<string, string> = {
+  receipt: 'bg-green-100 text-green-800', receipt_other: 'bg-lime-100 text-lime-800',
+  cross: 'bg-orange-100 text-orange-800', own: 'bg-blue-100 text-blue-800', none: 'bg-red-100 text-red-700',
+};
 
 function Box({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="bg-white rounded-xl shadow-sm overflow-x-auto">

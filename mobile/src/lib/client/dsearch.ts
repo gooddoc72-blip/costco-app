@@ -9,11 +9,13 @@ export interface DsProduct extends DsSum {
 export interface DsRow {
   dispatched_at: string; order_no: string; tracking_no: string; courier: string; recipient: string;
   product_name: string; option_info: string; qty: number; costco_no: string; username: string; name: string;
+  kinds: string[]; detail: string[]; warn: string[]; receipt: string[];
 }
 export interface DsResult {
   q: string; date_from: string; date_to: string; total: number; qty: number; n_products: number;
   sellers: DsSeller[]; products: DsProduct[]; rows: DsRow[];
+  kinds: { key: string; label: string; n: number }[]; n_all: number; kind: string;
   names: Record<string, string>; errors: string[]; cut: string[];
 }
-export const dsearch = (q: string, from: string, to: string, username: string) =>
-  call<DsResult>('GET', `/api/dsearch?${new URLSearchParams({ q, date_from: from, date_to: to, username })}`);
+export const dsearch = (q: string, from: string, to: string, username: string, kind = '') =>
+  call<DsResult>('GET', `/api/dsearch?${new URLSearchParams({ q, date_from: from, date_to: to, username, kind })}`);
