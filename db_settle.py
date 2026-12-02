@@ -208,6 +208,25 @@ def _revert_stock(order_nos):
         return 0
 
 
+def _drop_borrow_lots(order_nos):
+    """빌려 출고 때 그 자리에서 등록한 재고 — 품목이 아주 지워졌으면 함께 지운다.
+    남기면 없는 물건이 보유자 재고로 떠 있다. 다시 쓰였으면(차감이 있으면) 그대로 둔다."""
+    try:
+        from settle_core import BORROW_LOT_MEMO
+        from db_inventory import _conn as _ic
+        c = _ic()
+        try:
+            for o in set(order_nos or []):
+                c.execute("DELETE FROM inventory_lots WHERE memo LIKE ? AND qty_left=qty_in "
+                          "AND id NOT IN (SELECT lot_id FROM inventory_moves)",
+                          (f"{BORROW_LOT_MEMO}%주문 {o}",))
+            c.commit()
+        finally:
+            c.close()
+    except Exception:
+        pass
+
+
 def _stock_orders(conn, where, args, keep_rows=None):
     """조건에 맞는 품목 중 재고 장부에서 뺀 주문번호 — 지우기 **전에** 잡아 둔다.
 
@@ -963,6 +982,7 @@ def delete_items_by_id(item_ids, restore_cost=True):
     finally:
         conn.close()
     _revert_stock(_old_stock)
+    _drop_borrow_lots(_old_stock)
 
     if restore_cost and gone:
         from db_core import get_user_db

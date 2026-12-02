@@ -1068,7 +1068,10 @@ def _edit_items_panel(ds, u, picked, inv, dmap, by, how):
                 a = _have.setdefault(str(r['owner']), [0, 0])
                 a[0] += int(r['qty_left'] or 0)
                 a[1] = max(a[1], int(r['unit_cost'] or 0))
-        _opts = [''] + sorted((o for o in _have if o != u), key=lambda o: -_have[o][0]) + [u]
+        # 재고가 있는 사람 먼저, 그다음 나머지 전체 — 장부가 정리 안 돼 있어도 고를 수 있게
+        _hold = sorted((o for o in _have if o != u), key=lambda o: -_have[o][0])
+        _opts = [''] + _hold + [u] + sorted((o for o in dmap if o != u and o not in _have),
+                                            key=lambda o: str(dmap.get(o, o)))
 
         def _lab(o):
             if not o:
@@ -1076,20 +1079,27 @@ def _edit_items_panel(ds, u, picked, inv, dmap, by, how):
             h = _have.get(o)
             return (f"{dmap.get(o, o)}{' (본인)' if o == u else ''}"
                     + (f" · 남은 {h[0]}개" + (f" · 구입가 {fmt(h[1])}원" if len(picked) == 1 else "")
-                       if h else " · 남은 재고 없음"))
+                       if h else " · 장부에 재고 없음(수동)"))
         _own = st.selectbox("실제로 나간 재고의 보유자", _opts, format_func=_lab, key=f"se_own_{_k}")
-        if len(_opts) == 2:
-            st.caption("이 상품번호로 남은 **다른 사람 재고가 없습니다** — 재고 관리에서 먼저 입고하거나 "
-                       "재고 상품번호를 확인하세요.")
+        if not _hold:
+            st.caption("이 상품번호로 **장부에 남은 다른 사람 재고가 없습니다** — 보유자를 골라 **수동**으로 "
+                       "처리할 수 있습니다.")
+        _man = False
+        if _own:
+            _man = st.checkbox("🖐 수동 — 장부에 모자란 수량은 이 사람 재고로 등록하고 바로 출고",
+                               value=_own not in _have, key=f"se_mk_{_k}_{_own}",
+                               help="이 사람이 이미 사 둔 물건으로 보고 '결제됨'으로 등록합니다(따로 청구 안 함). "
+                                    "장부에 남은 수량이 있으면 그것부터 빼고 모자란 만큼만 등록합니다.")
         _amt = None
         if len(picked) == 1 and st.toggle("청구액 직접 적기", key=f"se_amton_{_k}",
                                           help="끄면 구입가(할인가로 산 남의 재고는 개당 +1,000원), "
                                                "본인이 낸 재고는 0원으로 자동 계산합니다."):
-            _amt = int(st.number_input("청구액(이 주문 전체)", min_value=0, step=100,
-                                       key=f"se_amt_{_k}"))
+            _amt = int(st.number_input(
+                "청구액(이 주문 전체)", min_value=0, step=100, key=f"se_amt_{_k}",
+                value=int(picked[0]['unit_price'] or 0) * max(1, int(picked[0]['qty'] or 1))))
         if not _own:
             return
-        specs = [{'id': i['id'], 'mode': 'stock', 'owner': _own, 'amount': _amt,
+        specs = [{'id': i['id'], 'mode': 'stock', 'owner': _own, 'amount': _amt, 'manual': _man,
                   'stock_no': _sno or str(i['product_no'] or '')} for i in picked]
     elif len(picked) != 1:
         st.info("이 처리는 **품목 하나씩** 합니다 — 하나만 체크하세요.")

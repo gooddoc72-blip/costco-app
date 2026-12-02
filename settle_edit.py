@@ -132,12 +132,15 @@ def _step(conn, spec, by=''):
            'unit_price': 0, 'amount': 0, 'split_qty': _i(it['split_qty']) or 1,
            'pack': _i(it['pack']) or 1, 'receipt_date': str(it['receipt_date'] or d)}
     basis, takes, warn, what = 0, [], [], ''
+    new_lots = set()
     want_amt = spec.get('amount')
     qty = max(1, _i(it['qty']))
 
     if mode == MODE_STOCK:
         ow = str(spec.get('owner') or '').strip()
         pno = str(spec.get('stock_no') or it['product_no'] or '').strip()
+        if spec.get('manual') and not pno:
+            pno = f"BORROW-{o}"
         if not ow or not pno:
             raise EditError("재고 보유자와 상품번호가 필요합니다.")
         need = _units(it, pno)
@@ -155,8 +158,32 @@ def _step(conn, spec, by=''):
             if not _i(l['paid']):
                 unpaid += c * t
             left -= t
+        if left > 0 and spec.get('manual'):
+            # 수동 — 장부에 없는 물건. 모자란 만큼만 그 보유자 재고로 등록하고 바로 뺀다.
+            #   보유자가 이미 사 둔 물건이므로 '결제됨'(따로 청구하지 않음).
+            #   단가: 청구액을 적었으면 장부에서 나간 몫을 뺀 나머지, 아니면 이 품목의 팩단가.
+            led = sum(t[1] * t[2] + t[3] for t in takes)
+            if want_amt is not None and _i(want_amt) > 0:
+                per = max(0, _i(want_amt) - led) // left
+            else:
+                per = _i(it['unit_price']) * qty // max(1, need)
+            if cross and per <= 0:
+                raise EditError("장부에 없는 재고라 단가를 모릅니다 — '청구액 직접 적기'로 금액을 적으세요.")
+            import settle_core as _sc0
+            lid = conn.execute(
+                "INSERT INTO inventory_lots (deal_id, product_no, product_name, owner, unit_cost, split_qty, "
+                "qty_in, qty_left, received_at, status, memo, created_at, list_price, paid) "
+                "VALUES (0,?,?,?,?,1,?,?,?,'ACTIVE',?,?,?,1)",
+                (pno, str(it['product_name'] or ''), ow, per, left, left, d,
+                 f"{_sc0.BORROW_LOT_MEMO} · 정산수정 · 판매자 {u} · 주문 {o}", _inv._now(), per)).lastrowid
+            takes.append((int(lid), left, per, 0))
+            new_lots.add(int(lid))
+            eff.append(('stock', ow, left))
+            basis += per * left
+            warn.append(f"장부에 없는 {left}개를 이 보유자 재고로 등록하고 바로 출고합니다(개당 {per:,}원)")
+            left = 0
         if left > 0:
-            raise EditError(f"보유자 재고가 모자랍니다 — 상품번호 {pno} {need}개 필요, {need - left}개 남음.")
+            raise EditError(f"보유자 재고가 모자랍니다 — 상품번호 {pno} {need}개 필요, {need - left}개 남음. '수동'을 켜면 모자란 수량을 등록하고 출고합니다.")
         auto = basis + sum(t[3] for t in takes) if cross else unpaid
         amt = auto if want_amt is None else _i(want_amt)
         if cross and amt <= 0:
@@ -242,7 +269,8 @@ def _step(conn, spec, by=''):
             'name': str(it['product_name'] or ''), 'qty': qty, 'before': _i(it['amount']),
             'after': new['amount'], 'what': what, 'owner': new['stock_owner'], 'net': net, 'warn': warn,
             'cost': new['amount'] or basis,
-            'sig': (old, tuple(sorted(new.items())), tuple(takes),
+            'sig': (old, tuple(sorted(new.items())),
+                    tuple((('new',) + t[1:]) if t[0] in new_lots else t for t in takes),
                     tuple(sorted((m['lot_id'], _i(m['qty'])) for m in moves)), tuple(sorted(credit.items())))}
 
 
@@ -327,5 +355,6 @@ def pinned_rows(settle_date):
             'receipt_date': r['receipt_date'], 'stock_owner': ow, 'loan_owner': '',
             'cost_basis': _i(r['unit_price']) * qty if (ow and ow == r['username'] and not amt) else 0,
             # 남의 재고는 이미 차감·청구·적립까지 끝났다 — 매칭을 끊으면 셋 다 되돌린다
-            'borrow_done': bool(ow and ow != r['username']), '_edited': True})
+            'borrow_done': bool(ow and ow != r['username']),
+            'borrow_registered': bool(ow and ow != r['username']), '_edited': True})
     return out
