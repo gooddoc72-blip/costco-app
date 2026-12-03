@@ -3208,7 +3208,11 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                         # 장부에 그 사람 재고가 없다 — 자동으로 채울 구입가가 없다.
                         # 웃돈만 청구되지 않게 0으로 두고 금액을 적게 한다.
                         _amt = 0
-                if _amt <= 0 and not _own_paid:
+                # 본인 재고인데 장부에 없다 — 이미 자기 돈으로 산 물건으로 보고 0원으로 남긴다.
+                #   전에는 0원이라 저장이 막혀 '금액을 적으라'는 안내대로 구입가를 적었고,
+                #   그대로 본인에게 청구됐다(Jini Park 이디야 커피믹스 38,990원).
+                _own_free = bool(_own and not _cross and not _in_ledger and _amt <= 0)
+                if _amt <= 0 and not _own_paid and not _own_free:
                     _zero += 1
                     continue
                 # 장부에 없는 남의 물건을 빌려 보냄 — 정산 장부에 그 사람 몫으로 올린다
@@ -3223,13 +3227,14 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                                  _inv.cross_surcharge_for(_cost, ((_have.get(_own) or {}).get('list'))))
                                 if _cross else "")
                              + (" · 본인 재고(결제됨) — 청구 없음" if _own_paid and not _amt
-                                else (" · 본인 재고 일부 결제됨" if _own_paid else "")))
+                                else (" · 본인 재고 일부 결제됨" if _own_paid else ""))
+                             + (" · 본인 재고(장부에 없음) — 청구 없음" if _own_free else ""))
                 _via = 'stock'
                 # 장부에 그 보유자 재고가 있으면 정산 확정 때 거기서 실제로 뺀다
                 # (재고가 '정산 청구'와 '재고 장부' 둘로 갈라지지 않게)
                 # 발송 때 이미 그 재고에서 빠져 남은 수량이 0이어도(장부 요약에 안 보여도)
                 # 본인 결제됨 재고였으면 그 보유자로 기록한다 — 0원 행이 원장에 남아야 한다
-                _stk_owner = _own if (_own and (_own in _have or _own_paid)) else ''
+                _stk_owner = _own if (_own and (_own in _have or _own_paid or _own_free)) else ''
                 if not _stk_owner and not _loan:
                     _no_ledger.append(str(_o.get('product_name') or '')[:20])
             else:
@@ -3247,8 +3252,11 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                 'order_date': _o.get('order_date', '') or str(d_day),
                 # 재고 출고는 장부에서 찾은 그 재고의 번호로 — 상품명으로 찾은 경우
                 # 주문에 번호가 없어 차감할 상품을 특정하지 못했다
+                #   장부에 없는 보유자를 골라도 찾아 둔 번호는 남긴다 — 버리면 번호 없이
+                #   저장되고, 빌린 재고도 'BORROW-주문번호'로 등록됐다.
                 'costco_no': (str(_cno or '') if _stk_owner
-                              else str(_o.get('costco_no') or '')),
+                              else (str(_cno or '') or str(_o.get('costco_no') or ''))
+                              if _via == 'stock' else str(_o.get('costco_no') or '')),
                 'naver_no': _o.get('naver_no', ''),
                 'product_name': _o.get('product_name', ''),
                 'qty': _qty,

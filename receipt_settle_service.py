@@ -776,7 +776,9 @@ def apply_unmatched(d, decisions, by=''):
                     amt = U.auto_amount(o, cno, own, qty) if own else 0
                 else:
                     amt = 0      # 장부에 그 사람 재고가 없다 — 금액을 적어야 한다
-            if amt <= 0 and not own_paid:
+            # 본인 재고인데 장부에 없다 — 이미 자기 돈으로 산 물건, 0원으로 남긴다
+            own_free = bool(own and not cross and not in_ledger and amt <= 0)
+            if amt <= 0 and not own_paid and not own_free:
                 zero += 1
                 continue
             loan = bool(cross and not in_ledger and amt > 0)
@@ -787,9 +789,10 @@ def apply_unmatched(d, decisions, by=''):
                 memo = ('재고 출고' + (f' · {own} 재고' if own else '')
                         + ((f' · 할인 재고 +{sur:,}원' if sur else ' · 정상가 재고') if cross else '')
                         + (' · 본인 재고(결제됨) — 청구 없음' if own_paid and not amt
-                           else (' · 본인 재고 일부 결제됨' if own_paid else '')))
+                           else (' · 본인 재고 일부 결제됨' if own_paid else ''))
+                        + (' · 본인 재고(장부에 없음) — 청구 없음' if own_free else ''))
             via = 'stock'
-            stk_owner = own if (own and (own in have or own_paid)) else ''
+            stk_owner = own if (own and (own in have or own_paid or own_free)) else ''
             if not stk_owner and not loan:
                 no_ledger.append(str(o.get('product_name') or '')[:20])
         else:
@@ -800,7 +803,9 @@ def apply_unmatched(d, decisions, by=''):
             memo = memo or '영수증 없음 · 직접 입력'
         new_rows.append({
             'username': me, 'order_no': o.get('order_no', ''), 'order_date': o.get('order_date', '') or d,
-            'costco_no': (str(cno or '') if stk_owner else str(o.get('costco_no') or '')),
+            'costco_no': (str(cno or '') if stk_owner
+                          else (str(cno or '') or str(o.get('costco_no') or ''))
+                          if via == 'stock' else str(o.get('costco_no') or '')),
             'naver_no': o.get('naver_no', ''), 'product_name': o.get('product_name', ''),
             'qty': qty, 'unit_price': amt, 'amount': amt, 'prev_cost': int(o.get('prev_cost') or 0),
             'via': via, 'split_qty': 1, 'pack': 1, 'memo': memo, 'stock_owner': stk_owner,
