@@ -1247,6 +1247,9 @@ def _parse_receipt_json(txt):
                 _date = _cand.strftime("%Y-%m-%d")
     except ValueError:
         pass
+    _date, _sw = _swap_md_if_recent(_date)
+    if _sw:
+        _date_note = _date_note or _sw
     _rot = _num(_d.get("rotate"))
     return {
         "_rotate": _rot if _rot in (90, 180, 270) else 0,
@@ -1336,8 +1339,8 @@ def validate_receipt(data, tolerance=1):
 
     _fixed_from = str(data.get("_date_fixed_from") or "")
     if _fixed_from:
-        _issues.append(f"구매일자를 미래({_fixed_from})로 읽어 오늘로 바로잡음 "
-                       f"— 회원카드 만료일을 읽었을 수 있으니 날짜를 확인하세요")
+        _issues.append(f"구매일자를 {_fixed_from}(으)로 읽어 {data.get('purchase_date') or '오늘'}로 "
+                       f"바로잡음 — 날짜를 확인하세요")
 
     _dt_s = str(data.get("purchase_date") or "")
     if not _re.match(r"^\d{4}-\d{2}-\d{2}$", _dt_s):
@@ -1858,6 +1861,30 @@ def parse_receipt_photos(api_key, imgs, *, gemini_key='', use_cache=True, on_don
     return out
 
 
+def _swap_md_if_recent(date_s, now=None):
+    """월·일을 뒤바꿔 읽은 날짜를 되돌린다. 반환: (날짜, 원래 읽은 값 또는 '').
+
+    12/04 영수증이 2026-04-12로 저장돼(12/4 모바일 14줄) 그날 영수증 목록에 없었다.
+    영수증 사진은 보통 당일~며칠 안이다. 읽은 날짜가 60일 넘게 지난 것인데 월·일을
+    바꾸면 최근 60일 안(내일까지)이 되는 경우만 바꾼다 — 둘 다 그럴듯하면 건드리지 않는다.
+    """
+    try:
+        _dt = datetime.strptime(str(date_s or '')[:10], "%Y-%m-%d")
+    except ValueError:
+        return date_s, ''
+    _now = now or datetime.now()
+    _ok = lambda d: _now - timedelta(days=60) <= d <= _now + timedelta(days=1)
+    if _ok(_dt) or _dt.day > 12 or _dt.day == _dt.month:
+        return date_s, ''
+    try:
+        _sw = _dt.replace(month=_dt.day, day=_dt.month)
+    except ValueError:
+        return date_s, ''
+    if _ok(_sw):
+        return _sw.strftime("%Y-%m-%d"), str(date_s)[:10]
+    return date_s, ''
+
+
 def parse_receipt_photo(api_key, image_bytes, media_type, max_tokens=4000, *, gemini_key='',
                         use_cache=True):
     """영수증 사진 판독 + 캐시·걸린 시간(_secs). 실제 판독은 _parse_receipt_photo_core."""
@@ -1868,6 +1895,11 @@ def parse_receipt_photo(api_key, image_bytes, media_type, max_tokens=4000, *, ge
         if _c:
             _c["_cached"] = True
             _c["_secs"] = 0
+            # 저장해 둔 판독에 월·일이 뒤바뀐 날짜가 있으면 꺼낼 때도 바로잡는다
+            _pd, _sw = _swap_md_if_recent(_c.get("purchase_date"))
+            if _sw:
+                _c["purchase_date"] = _pd
+                _c["_date_fixed_from"] = _c.get("_date_fixed_from") or _sw
             return _c, None
     _t0 = _t.time()
     _data, _err = _parse_receipt_photo_core(api_key, image_bytes, media_type, max_tokens,
