@@ -1,0 +1,116 @@
+"""상세페이지 기획안 API — /api/nreg/design/* (사진 등록 화면 ③ 단계 + 관리자 프롬프트 관리).
+
+api/naver_reg.py의 router 아래에 붙는다(작업표 _JOBS·/api/nreg/job/{id}를 같이 쓴다).
+기획안 생성은 AI 호출이라 백그라운드 작업, 검사·프롬프트 관리는 바로 응답.
+"""
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+import detail_design as dd
+from api.stock import require_login
+
+router = APIRouter(prefix="/design", tags=["detail-design"])
+
+
+def _admin(user):
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="관리자 전용")
+
+
+class PlanReq(BaseModel):
+    image: dict                        # {name, content_b64} — 대표 사진
+    name: str
+    volume: str = ""
+    brand: str = ""
+    manufacturer: str = ""
+    cat_full: str = ""
+    sale_price: int = 0
+    delivery: Optional[dict] = None
+    spec_rows: Optional[List[List[str]]] = None
+    extra_facts: Optional[List[dict]] = None
+    source: str = "costco"
+    extra: str = ""                    # 화면의 '추가 요청' (예: 캠핑용으로 강조)
+
+
+@router.post("/plan")
+def plan(req: PlanReq, user: dict = Depends(require_login)):
+    from api.naver_reg import _start, _bytes, Img
+    b, mt = _bytes(Img(**req.image))
+    f = req.model_dump(exclude={'image', 'source', 'extra'})
+    u = user["username"]
+
+    def fn(log):
+        import ai_service
+        ai_service.set_current_user(u)          # 새 스레드 — AI 사용량 귀속
+        try:
+            return dd.generate(u, b, mt, f, source=req.source, extra=req.extra, log=log)
+        except ValueError as e:
+            raise RuntimeError(str(e))
+    return _start(user, 'plan', fn)
+
+
+class CheckReq(BaseModel):
+    plan: dict
+    facts: List[dict]
+
+
+@router.post("/check")
+def check(req: CheckReq, user: dict = Depends(require_login)):
+    """화면에서 고친 기획안을 다시 검사(금지어·사실표에 없는 숫자·글자 수)."""
+    cfg = dd.get_cfg()
+    p = dd.normalize(req.plan, 'living')
+    p['tone'] = req.plan.get('tone') if req.plan.get('tone') in dd.TONES else p['tone']
+    return {'checks': dd.check(p, req.facts, cfg['banned'])}
+
+
+@router.post("/text")
+def text(req: CheckReq, user: dict = Depends(require_login)):
+    """기획안 → 상세설명 글 (B단계 디자인 이미지 전까지 등록에 쓰는 길)."""
+    return {'text': dd.plan_to_text(req.plan)}
+
+
+@router.get("/meta")
+def meta(user: dict = Depends(require_login)):
+    return {'tones': dd.TONES, 'sections': dd.SECTION_TYPES, 'sources': dd.SOURCES,
+            'categories': dd.CATEGORIES, 'is_admin': bool(user.get("is_admin"))}
+
+
+# ── 관리자: 프롬프트 층·금지어·버전 ──
+@router.get("/prompts")
+def prompts(user: dict = Depends(require_login)):
+    _admin(user)
+    return {'cfg': dd.get_cfg(), 'default': dd.DEFAULT_CFG,
+            'history': [{'version': h.get('version'), 'at': h.get('at'), 'by': h.get('by')}
+                        for h in dd.history()]}
+
+
+class SaveReq(BaseModel):
+    layers: dict
+    banned: List[str]
+
+
+@router.post("/prompts")
+def save_prompts(req: SaveReq, user: dict = Depends(require_login)):
+    _admin(user)
+    return {'cfg': dd.save_cfg(req.model_dump(), user["username"])}
+
+
+@router.post("/prompts/rollback/{version}")
+def rollback(version: int, user: dict = Depends(require_login)):
+    _admin(user)
+    try:
+        return {'cfg': dd.rollback(version, user["username"])}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/prompts/preview")
+def preview(source: str = "costco", cat: str = "food", user: dict = Depends(require_login)):
+    """조립된 프롬프트 미리보기 — 예시 사실표로(관리자 확인용, AI 호출 없음)."""
+    _admin(user)
+    facts = dd.build_facts({'name': '(예시) 상품명', 'volume': '1kg', 'cat_full': '식품>예시',
+                            'spec_rows': [['원재료명', '(예시)'], ['보관방법', '(예시)']]})
+    system, usr = dd.build_prompt(dd.get_cfg(), source, cat, facts)
+    return {'system': system, 'user': usr}

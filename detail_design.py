@@ -1,0 +1,411 @@
+"""상세페이지 기획안 — 사진 등록(/m/naver-register)의 ③ 단계 (기획안 docs/상세페이지_디자인_기획안.md, A단계).
+
+흐름: 화면에서 확정한 상품 정보 → **사실표**(F1~Fn, 코드가 만듦) → 프롬프트 층 조립
+     → AI 기획안 JSON → **코드 검사**(금지어·사실표에 없는 숫자·글자 수·근거 번호) → 화면에서 편집.
+
+원칙 (기획안 §14):
+- AI는 사실표 안의 숫자·주장만 쓴다. 없는 건 missing에 적고 섹션을 만들지 않는다.
+- 출력 형식(7층)과 상품 입력(6층)은 코드가 고정한다. 관리자는 1~5층 문구만 고친다 —
+  프롬프트를 고쳐도 화면이 깨지지 않게.
+- 검사는 막지 않고 경고만 한다. 판단은 관리자가 화면에서 한다.
+
+프롬프트 설정은 auth.db app_settings('detail_prompt_cfg')에 JSON 한 덩어리로, 저장할
+때마다 version을 올리고 직전 20개를 'detail_prompt_hist'에 남긴다(되돌리기).
+생성 기록은 auth.db detail_design_log.
+"""
+import json
+import re
+from datetime import datetime
+
+from db_core import get_auth_db
+
+CFG_KEY = 'detail_prompt_cfg'
+HIST_KEY = 'detail_prompt_hist'
+HIST_MAX = 20
+
+TONES = {
+    'fresh_food': '신선·음료 — 과일·신선·음료, 밝은 흰 바탕·초록·주황',
+    'warm_food': '따뜻한 간편식 — 간편식·빵·간식, 크림색·갈색',
+    'premium': '프리미엄 — 견과·와인·고급 식품·선물, 남색·금색',
+    'clean_living': '깨끗한 생활 — 세제·주방·생활용품, 흰색·하늘색',
+    'family': '가족·키즈 — 유아·키즈·대용량, 파스텔',
+    'beauty': '뷰티 — 화장품·위생, 연분홍·베이지',
+}
+
+SECTION_TYPES = {
+    'hero': '큰 제품 사진 + 헤드카피',
+    'empathy': '"이런 분께 추천해요" 체크리스트 (items 3~5개)',
+    'features': '핵심 특징 3~5칸 (items: "제목 — 한 줄")',
+    'photo': '사진 한 장 + 설명',
+    'lifestyle': 'AI 연출사진 장면 (visual에 장면 지시)',
+    'howto': '사용·보관·조리 단계 (items)',
+    'size': '크기 비교 — 실제 크기·용량을 일상 물건과 비교',
+    'spec': '구성·용량 요약',
+    'costco': '코스트코 정품·소분 안내 (코스트코 상품만)',
+    'notice': '배송·교환 안내 (배송 설정 사실만)',
+}
+
+SOURCES = {'costco': '코스트코 상품', 'sourcing': '사입 상품', 'brand': '자체 브랜드 상품'}
+CATEGORIES = {'food': '식품', 'health': '건강기능식품', 'beauty': '화장품·미용',
+              'baby': '출산·육아', 'kitchen': '주방', 'living': '생활'}
+
+DEFAULT_CFG = {
+    'version': 0, 'at': '', 'by': '',
+    'layers': {
+        'role': (
+            "너는 네이버 스마트스토어 상세페이지 기획자 겸 카피라이터다. 목표는 구매전환과 반품 감소를 함께 잡는 것이다.\n"
+            "할 일:\n"
+            "1. 이 상품을 살 사람과 구매 상황을 한 문장으로 정한다(target).\n"
+            "2. 그 사람이 망설이는 이유를 떠올리고, 사실표로 풀 수 있는 답만 고른다.\n"
+            "3. 핵심 장점 3개를 고르고 각각 근거 사실 번호를 단다.\n"
+            "4. 톤 선택 기준으로 톤 하나를 고른다.\n"
+            "5. 헤드카피 3안(공감형·근거형·상황형)을 만든다. 근거형은 사실표에 숫자가 있을 때만.\n"
+            "6. 섹션 순서를 정한다. 근거가 없는 섹션은 만들지 말고 missing에 적는다."),
+        'common': (
+            "- [사실표]에 없는 숫자, 인증, 시험 결과, 판매량, 순위, 할인 기준가, 구매 건수, 후기를 만들지 않는다.\n"
+            "- 필요한데 사실표에 없으면 지어내지 말고 missing에 '무엇이 필요한지'를 적는다.\n"
+            "- 섹션마다 근거가 된 사실 번호를 facts에 적는다(예: [\"F2\"]).\n"
+            "- 사진에서 실제로 보이는 것만 묘사한다(색·구성·개수).\n"
+            "- 기능에서 실제로 나오는 혜택만 쓴다. 당연한 것을 특별한 장점처럼 쓰지 않는다.\n"
+            "- 상시 혜택을 한정처럼 쓰지 않는다('오늘만', '마감 임박' 금지).\n"
+            "- 반품·교환은 [배송 설정] 사실 그대로만. '개봉 시 반품 불가' 같은 문구 금지.\n"
+            "- 최상급(최고·1위·유일·100%)은 사실표에 실증이 있을 때만.\n"
+            "- 문장은 짧게, 휴대폰 한 화면에 한 메시지."),
+        'source': {
+            'costco': ("- 코스트코 매장 정품을 구매해 보내는 상품이다. 'costco' 섹션에 정품 구매·소분 여부(사실표에 있을 때)를 안내한다.\n"
+                       "- 코스트코 상표·로고를 우리 브랜드처럼 쓰지 않는다. 제조사 브랜드명은 사실표 그대로."),
+            'sourcing': ("- 같은 상품을 여러 곳이 판다. 차별점은 구성·묶음·사용 상황 제안에서 찾는다(사실표 안에서).\n"
+                         "- 경쟁사 상세페이지 문구를 흉내 내지 않는다."),
+            'brand': ("- 브랜드 키트의 말투·필수 문구·금지 문구를 지킨다. 톤은 브랜드 톤을 쓴다."),
+        },
+        'category': {
+            'food': ("- 질병 예방·치료·개선 표현 금지(면역력, 혈당, 혈압, 다이어트, 해독 등).\n"
+                     "- 건강기능식품으로 오인될 표현 금지. 체험기로 효능을 말하지 않는다.\n"
+                     "- 원재료·용량·보관·먹는 법은 사실표 그대로."),
+            'health': ("- 기능성 문구는 사실표에 있는 인정 기능성 문구 그대로만 쓴다. 바꾸거나 늘리지 않는다.\n"
+                       "- 질병 예방·치료 표현, 체험기 금지."),
+            'beauty': ("- 의약품으로 오인될 표현 금지(치료, 재생, 염증, 여드름 치료 등).\n"
+                       "- 시험 결과(수분량·자극 테스트 등)는 사실표에 시험 조건이 있을 때만, 조건과 함께."),
+            'baby': ("- 안전·인증(KC 등)은 사실표에 있을 때만. 사용 연령·주의사항을 빼지 않는다."),
+            'kitchen': ("- 재질·용량·사용 가능 열원(인덕션·식기세척기 등)은 사실표에 있을 때만."),
+            'living': ("- 살균·항균·무독성·친환경 같은 표현은 사실표에 근거가 있을 때만."),
+        },
+        'tone_guide': (
+            "- 신선식품·과일·음료 → fresh_food / 간편식·빵·간식 → warm_food\n"
+            "- 견과·와인·고급 식품·선물 → premium / 세제·주방·생활용품 → clean_living\n"
+            "- 유아·키즈·가족 대용량 → family / 화장품·위생 → beauty"),
+    },
+    'banned': [
+        '치료', '완치', '예방', '면역력', '항암', '혈압', '혈당', '해독', '디톡스', '특효', '기적',
+        '최고', '최초', '1위', '넘버원', '유일', '100%', '완벽', '부작용 없',
+        '반품 불가', '환불 불가', '교환 불가', '오늘만', '마감 임박', '품절 임박',
+    ],
+}
+
+
+# ── 설정 (관리자만 고친다) ────────────────────────────────────────
+def _merge(base, over):
+    if isinstance(base, dict) and isinstance(over, dict):
+        return {k: _merge(base[k], over[k]) if k in over else base[k] for k in base}
+    return over if over is not None and type(over) is type(base) else base
+
+
+def get_cfg():
+    from db_auth import get_global_setting
+    try:
+        raw = json.loads(get_global_setting(CFG_KEY) or '{}')
+    except Exception:
+        raw = {}
+    cfg = _merge(DEFAULT_CFG, raw)
+    cfg['banned'] = [str(w).strip() for w in cfg.get('banned') or [] if str(w).strip()]
+    return cfg
+
+
+def history():
+    from db_auth import get_global_setting
+    try:
+        h = json.loads(get_global_setting(HIST_KEY) or '[]')
+        return h if isinstance(h, list) else []
+    except Exception:
+        return []
+
+
+def save_cfg(new, by):
+    """새 설정 저장 → version+1. 직전 설정은 이력에. 저장된 설정을 돌려준다."""
+    from db_auth import set_global_setting
+    cur = get_cfg()
+    cfg = _merge(DEFAULT_CFG, {'layers': (new or {}).get('layers') or {},
+                               'banned': (new or {}).get('banned') or []})
+    cfg['banned'] = [str(w).strip() for w in cfg['banned'] if str(w).strip()]
+    cfg.update(version=int(cur.get('version') or 0) + 1,
+               at=datetime.now().strftime('%Y-%m-%d %H:%M'), by=str(by or ''))
+    if cur.get('version'):
+        h = [cur] + [x for x in history() if x.get('version') != cur.get('version')]
+        set_global_setting(HIST_KEY, json.dumps(h[:HIST_MAX], ensure_ascii=False))
+    set_global_setting(CFG_KEY, json.dumps(cfg, ensure_ascii=False))
+    return cfg
+
+
+def rollback(version, by):
+    """이력의 그 버전 내용을 새 버전으로 다시 저장한다(이력은 지우지 않는다)."""
+    for h in history():
+        if int(h.get('version') or 0) == int(version):
+            return save_cfg(h, by)
+    raise ValueError(f'버전 {version}을 이력에서 찾지 못했습니다')
+
+
+# ── 사실표 ───────────────────────────────────────────────────────
+def category_key(cat_full):
+    c = str(cat_full or '')
+    if '건강기능식품' in c or '건강식품' in c:
+        return 'health'
+    if '화장품' in c or '미용' in c or '뷰티' in c:
+        return 'beauty'
+    if '출산' in c or '육아' in c or '유아' in c:
+        return 'baby'
+    if '주방' in c:
+        return 'kitchen'
+    if '식품' in c or '음료' in c or '농산물' in c or '축산' in c or '수산' in c:
+        return 'food'
+    return 'living'
+
+
+def _clip(v, n=300):
+    v = re.sub(r'\s+', ' ', str(v or '')).strip()
+    return v if len(v) <= n else v[:n] + '…'
+
+
+def build_facts(f):
+    """화면에서 확정한 값 f → 사실표 [{id, k, v, src}]. 숫자·주장의 유일한 근거."""
+    rows = []
+
+    def add(k, v, src):
+        v = _clip(v)
+        if v:
+            rows.append({'id': f'F{len(rows) + 1}', 'k': k, 'v': v, 'src': src})
+
+    add('상품명', f.get('name'), '등록 화면')
+    add('용량·중량', f.get('volume'), '등록 화면')
+    add('브랜드', f.get('brand'), '등록 화면')
+    add('제조사', f.get('manufacturer'), '등록 화면')
+    add('카테고리', f.get('cat_full'), '네이버 카테고리')
+    if int(f.get('sale_price') or 0) > 0:
+        add('판매가', f"{int(f['sale_price']):,}원", '등록 화면')
+    d = f.get('delivery') if isinstance(f.get('delivery'), dict) else {}
+    if d:
+        fee = d.get('fee_type')
+        if fee == 'FREE':
+            add('배송비', '무료배송', '배송 설정')
+        elif d.get('base_fee'):
+            s = f"{int(d['base_fee']):,}원"
+            if fee == 'CONDITIONAL_FREE' and d.get('free_conditional_amount'):
+                s += f" ({int(d['free_conditional_amount']):,}원 이상 구매 시 무료)"
+            add('배송비', s, '배송 설정')
+        if d.get('return_fee'):
+            add('반품 배송비', f"{int(d['return_fee']):,}원", '배송 설정')
+        if d.get('exchange_fee'):
+            add('교환 배송비', f"{int(d['exchange_fee']):,}원", '배송 설정')
+    for k, v in (f.get('spec_rows') or []):
+        add(str(k).strip(), v, '한글표시사항')
+    for x in (f.get('extra_facts') or []):          # 화면에서 직접 더한 사실
+        if isinstance(x, dict):
+            add(str(x.get('k') or '').strip() or '추가 사실', x.get('v'), str(x.get('src') or '직접 입력'))
+    return rows
+
+
+def facts_text(facts):
+    return '\n'.join(f"{x['id']} {x['k']}: {x['v']} (출처: {x['src']})" for x in facts)
+
+
+# ── 프롬프트 조립 ────────────────────────────────────────────────
+OUTPUT_RULE = """[출력 형식 — 이 JSON 하나만, 설명·코드블록 없이]
+{"tone": "%s 중 하나",
+ "target": "살 사람과 구매 상황 한 문장 (40자 이내)",
+ "headline": "헤드카피 (20자 이내)",
+ "headline_alts": ["다른 안 (20자 이내)", "다른 안 (20자 이내)"],
+ "subcopy": "서브카피 (40자 이내)",
+ "sections": [{"type": "섹션 종류", "title": "제목 (20자 이내)", "body": "본문 (120자 이내, 없으면 빈 문자열)",
+               "items": ["항목 (30자 이내)"], "overlay": "이미지 위 짧은 문구 (12자 이내)",
+               "visual": "사진 연출 지시", "facts": ["F1"]}],
+ "missing": ["사실표에 없어 못 쓴 정보"],
+ "risk_notes": ["위반 소지가 있어 사람이 확인해야 할 문구와 이유"]}
+섹션 종류: %s
+섹션은 4~8개. hero를 맨 앞에 둔다."""
+
+
+def build_prompt(cfg, source, cat_key, facts, extra=''):
+    L = cfg['layers']
+    system = '\n\n'.join(x for x in [
+        L['role'],
+        '[공통 규칙]\n' + L['common'],
+        f"[출처 규칙 — {SOURCES.get(source, source)}]\n" + L['source'].get(source, ''),
+        f"[카테고리 규칙 — {CATEGORIES.get(cat_key, cat_key)}]\n" + L['category'].get(cat_key, ''),
+        '[톤 선택 기준]\n' + L['tone_guide'],
+        '[쓰지 않는 표현]\n' + ', '.join(cfg['banned']),
+        OUTPUT_RULE % (', '.join(TONES), ', '.join(f"{k}({v})" for k, v in SECTION_TYPES.items())),
+    ] if x.strip())
+    user = ('[사실표]\n' + facts_text(facts)
+            + ('\n\n[추가 요청]\n' + extra.strip() if extra and extra.strip() else '')
+            + '\n\n첨부 사진은 이 상품의 대표 사진이다. 기획안 JSON만 출력하라.')
+    return system, user
+
+
+# ── 정리·검사 ────────────────────────────────────────────────────
+def _s(v):
+    return str(v or '').strip()
+
+
+def normalize(plan, cat_key):
+    """AI 응답 dict → 화면이 믿고 쓸 수 있는 모양(빠진 칸·잘못된 형식 정리)."""
+    p = plan if isinstance(plan, dict) else {}
+    tone = _s(p.get('tone'))
+    if tone not in TONES:
+        tone = {'food': 'warm_food', 'health': 'clean_living', 'beauty': 'beauty', 'baby': 'family',
+                'kitchen': 'clean_living'}.get(cat_key, 'clean_living')
+    secs = []
+    for s in p.get('sections') or []:
+        if not isinstance(s, dict):
+            continue
+        t = _s(s.get('type'))
+        if t not in SECTION_TYPES:
+            continue
+        secs.append({
+            'type': t, 'title': _s(s.get('title')), 'body': _s(s.get('body')),
+            'items': [_s(i) for i in (s.get('items') or []) if _s(i)][:8],
+            'overlay': _s(s.get('overlay')), 'visual': _s(s.get('visual')),
+            'facts': [_s(i).upper() for i in (s.get('facts') or []) if _s(i)][:8],
+        })
+    return {
+        'tone': tone, 'target': _s(p.get('target')), 'headline': _s(p.get('headline')),
+        'headline_alts': [_s(x) for x in (p.get('headline_alts') or []) if _s(x)][:3],
+        'subcopy': _s(p.get('subcopy')), 'sections': secs,
+        'missing': [_s(x) for x in (p.get('missing') or []) if _s(x)][:12],
+        'risk_notes': [_s(x) for x in (p.get('risk_notes') or []) if _s(x)][:12],
+    }
+
+
+_NUM = re.compile(r'\d[\d,]*(?:\.\d+)?')
+
+
+def _nums(text):
+    out = set()
+    for m in _NUM.findall(str(text or '')):
+        n = m.replace(',', '').rstrip('.')
+        if n:
+            out.add(n.lstrip('0') or '0')
+    return out
+
+
+LIMITS = {'headline': 20, 'subcopy': 40, 'target': 40, 'title': 20, 'body': 120, 'item': 30, 'overlay': 12}
+
+
+def check(plan, facts, banned):
+    """코드 검사 — 막지 않고 경고 목록만. [{level, where, msg}]
+    level: bad(위반 소지) | warn(확인 필요) | info"""
+    out = []
+    fact_ids = {x['id'] for x in facts}
+    allowed = set()
+    for x in facts:
+        allowed |= _nums(x['v']) | _nums(x['k'])
+    allowed |= {str(i) for i in range(1, 6)}        # "3가지", "2단계" 같은 구성 숫자
+    fact_blob = ' '.join(f"{x['k']} {x['v']}" for x in facts)
+
+    texts = [('헤드카피', plan.get('headline'), LIMITS['headline']),
+             ('서브카피', plan.get('subcopy'), LIMITS['subcopy']),
+             ('타깃', plan.get('target'), LIMITS['target'])]
+    texts += [(f'헤드카피 다른 안 {i + 1}', h, LIMITS['headline']) for i, h in enumerate(plan.get('headline_alts') or [])]
+    for i, s in enumerate(plan.get('sections') or []):
+        w = f"섹션 {i + 1}({s.get('type')})"
+        texts += [(w + ' 제목', s.get('title'), LIMITS['title']), (w + ' 본문', s.get('body'), LIMITS['body']),
+                  (w + ' 이미지 문구', s.get('overlay'), LIMITS['overlay'])]
+        texts += [(w + f' 항목 {j + 1}', it, LIMITS['item']) for j, it in enumerate(s.get('items') or [])]
+        bad_ids = [f for f in s.get('facts') or [] if f not in fact_ids]
+        if bad_ids:
+            out.append({'level': 'warn', 'where': w, 'msg': f"없는 사실 번호 {', '.join(bad_ids)}"})
+
+    for where, t, lim in texts:
+        t = _s(t)
+        if not t:
+            continue
+        for b in banned:
+            if b and b in t:
+                if b in fact_blob:      # 사실표(라벨 등)에 그대로 있는 표현 — 예: 원재료 '땅콩 100%'
+                    out.append({'level': 'warn', 'where': where,
+                                'msg': f'"{b}" — 사실표에 있는 표현입니다. 같은 뜻으로 쓰였는지 확인하세요'})
+                else:
+                    out.append({'level': 'bad', 'where': where, 'msg': f'쓰지 않는 표현 "{b}"'})
+        extra = sorted(n for n in _nums(t) if n not in allowed)
+        if extra:
+            out.append({'level': 'bad', 'where': where,
+                        'msg': f"사실표에 없는 숫자 {', '.join(extra)} — 근거를 확인하거나 지우세요"})
+        if len(t) > lim:
+            out.append({'level': 'info', 'where': where, 'msg': f'{len(t)}자 — {lim}자 이내 권장'})
+    if not plan.get('sections'):
+        out.append({'level': 'warn', 'where': '섹션', 'msg': '섹션이 없습니다'})
+    return out
+
+
+# ── 생성 ─────────────────────────────────────────────────────────
+def _log(username, source, cat_key, version, provider, name, plan, checks):
+    conn = get_auth_db()
+    try:
+        conn.execute("""CREATE TABLE IF NOT EXISTS detail_design_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, username TEXT, source TEXT,
+            cat_key TEXT, prompt_version INTEGER, provider TEXT, product_name TEXT,
+            plan_json TEXT, checks_json TEXT)""")
+        cur = conn.execute(
+            "INSERT INTO detail_design_log (created_at, username, source, cat_key, prompt_version, provider,"
+            " product_name, plan_json, checks_json) VALUES (?,?,?,?,?,?,?,?,?)",
+            (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), username, source, cat_key, int(version or 0),
+             provider, name, json.dumps(plan, ensure_ascii=False), json.dumps(checks, ensure_ascii=False)))
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def generate(username, img, mt, f, source='costco', extra='', log=None):
+    """기획안 생성. f: 화면 값(name, volume, brand, manufacturer, cat_full, sale_price,
+    delivery, spec_rows, extra_facts). 반환 {plan, checks, facts, version, cat_key, log_id}."""
+    import ai_service
+    from photo_register_service import _keys
+    log = log or (lambda m: None)
+    s, ak, gk = _keys(username)
+    if not (ak or gk):
+        raise ValueError('AI 키가 없습니다 — 관리자에게 공용 AI 키 설정을 요청하세요')
+    source = source if source in SOURCES else 'costco'
+    cfg = get_cfg()
+    cat_key = category_key(f.get('cat_full'))
+    facts = build_facts(f)
+    if len(facts) < 3:
+        raise ValueError('사실표가 너무 비었습니다 — 상품명·용량·한글표시사항을 먼저 채워 주세요')
+    system, user = build_prompt(cfg, source, cat_key, facts, extra)
+    log('기획안 쓰는 중… (AI)')
+    txt, err, prov = ai_service.ai_vision(system, user, img, mt, gemini_key=gk, anthropic_key=ak,
+                                          max_tokens=3500, feature='detail')
+    raw = ai_service._extract_json(txt, where='detail_design') if txt else None
+    if not raw:
+        raise ValueError(f'기획안 생성 실패: {err or "AI 응답을 읽지 못했습니다"}')
+    plan = normalize(raw, cat_key)
+    log('검사 중… (금지어·숫자)')
+    checks = check(plan, facts, cfg['banned'])
+    try:
+        lid = _log(username, source, cat_key, cfg.get('version'), prov, _s(f.get('name')), plan, checks)
+    except Exception:
+        lid = None
+    return {'plan': plan, 'checks': checks, 'facts': facts, 'version': cfg.get('version') or 0,
+            'cat_key': cat_key, 'provider': prov, 'log_id': lid}
+
+
+def plan_to_text(plan):
+    """기획안 → 상세설명 글(지금 등록 HTML의 상품명 아래 글). B단계 디자인 이미지 전까지 쓰는 길."""
+    p = plan or {}
+    out = [x for x in [_s(p.get('headline')), _s(p.get('subcopy'))] if x]
+    for s in p.get('sections') or []:
+        if s.get('type') in ('hero', 'spec', 'notice'):
+            continue
+        blk = [x for x in [_s(s.get('title')), _s(s.get('body'))] if x]
+        blk += ['· ' + _s(i) for i in s.get('items') or [] if _s(i)]
+        if blk:
+            out.append('\n'.join(blk))
+    return '\n\n'.join(out)

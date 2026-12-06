@@ -279,3 +279,8 @@ def job(jid: str, user: dict = Depends(require_login)):
         if not j or j['user'] != user["username"]:
             raise HTTPException(status_code=404, detail='작업을 찾지 못했습니다')
         return {k: j[k] for k in ('status', 'msg', 'result')}
+
+
+# 🎨 상세페이지 기획안(/api/nreg/design/*) — 같은 작업표를 쓰려고 여기 아래에 붙인다
+from api.detail_design import router as _design_router  # noqa: E402
+router.include_router(_design_router)

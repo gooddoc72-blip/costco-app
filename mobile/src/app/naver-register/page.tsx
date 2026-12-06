@@ -18,6 +18,7 @@ import BottomNav from '@/components/BottomNav';
 import { num } from '@/lib/fmt';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { nreg, waitJob, NregStatus, NregPreview, NregResult, Img, Tag, NregPresets, Delivery, Benefits } from '@/lib/client/nreg';
+import DesignPlan from '@/components/detail/DesignPlan';
 
 async function toImg(f: File, i: number): Promise<Img> {
   return { name: `p${i}.jpg`, content_b64: await shrinkJpegB64(f, 1600) };
@@ -422,6 +423,12 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
         ))}
         <button onClick={() => setRows(rs => [...rs, ['', '']])} className="text-xs underline text-blue-700">+ 항목 추가</button>
       </div>
+
+      {/* 🎨 상세페이지 기획안 (선택) — 고친 결과를 상세설명에 넣는다 */}
+      <DesignPlan disabled={busy || !!sub}
+        input={{ photo: prod[0], name, volume: vol, brand, manufacturer: maker, cat_full: cat.full,
+          sale, delivery: dlv, rows }}
+        onUseText={t => setDesc(t)} />
 
       {/* 🏷 연관태그 */}
       <div className="border rounded-lg p-2 space-y-1">

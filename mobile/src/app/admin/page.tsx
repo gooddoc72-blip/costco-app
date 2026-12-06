@@ -3,6 +3,7 @@
  * 👑 관리자 — DB 정리 도구 + 시스템 작업.
  * 페이지는 얇은 orchestrator.
  */
+import Link from 'next/link';
 import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
 import { Wrench, Play } from 'lucide-react';
@@ -34,6 +35,11 @@ export default function AdminPage() {
     <>
       <Header title="👑 관리자" subtitle="DB 정리 · 시스템 작업" />
       <main className="px-4 pt-4 pb-32 space-y-4">
+        <Link href="/admin/detail-prompts" className="block bg-white rounded-xl p-4 shadow-sm border">
+          <div className="font-semibold text-gray-900 text-sm">⚙️ 상세페이지 프롬프트</div>
+          <p className="text-[11px] text-gray-500 mt-1">사진 등록의 🎨 기획안이 쓰는 프롬프트 층·쓰지 않는 표현·버전 관리</p>
+        </Link>
+
 
         <section className="bg-white rounded-xl p-4 shadow-sm border">
           <div className="flex items-center gap-2 mb-3 font-semibold text-gray-900">

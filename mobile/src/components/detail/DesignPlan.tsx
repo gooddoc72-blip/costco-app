@@ -1,0 +1,222 @@
+'use client';
+/**
+ * 🎨 상세페이지 기획안 — 사진 등록 미리보기 안의 ③ 단계 (기획안 A단계).
+ *
+ * 화면 값(상품명·용량·한글표시사항·배송 설정…) → 서버가 사실표(F1~)를 만들고 AI 기획안을 받는다.
+ * 금지어·사실표에 없는 숫자는 서버가 검사해 경고로 보여 준다(막지는 않는다).
+ * 고친 뒤 '상세설명 채우기'로 지금 등록 흐름의 상세설명 글에 넣는다 —
+ * 디자인 이미지(B단계)가 생기기 전까지 기획안을 실제 등록에 쓰는 길이다.
+ */
+import { useEffect, useRef, useState } from 'react';
+import clsx from 'clsx';
+import Link from 'next/link';
+import { shrinkJpegB64 } from '@/lib/client/ptag';
+import { waitJob, Delivery } from '@/lib/client/nreg';
+import { ddesign, Plan, Section, Check, Fact, PlanResult, DesignMeta } from '@/lib/client/ddesign';
+
+export interface DesignInput {
+  photo: File | undefined; name: string; volume: string; brand: string; manufacturer: string;
+  cat_full: string; sale: number; delivery: Delivery | null; rows: [string, string][];
+}
+
+const inp = 'w-full border border-gray-200 rounded px-2 py-1 text-xs';
+
+export default function DesignPlan({ input, disabled, onUseText }: {
+  input: DesignInput; disabled: boolean; onUseText: (t: string) => void;
+}) {
+  const [meta, setMeta] = useState<DesignMeta | null>(null);
+  const [source, setSource] = useState('costco');
+  const [extra, setExtra] = useState('');
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [res, setRes] = useState<PlanResult | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [checks, setChecks] = useState<Check[]>([]);
+  const [used, setUsed] = useState('');
+
+  useEffect(() => { ddesign.meta().then(setMeta).catch(() => {}); }, []);
+
+  async function make() {
+    if (!input.photo) return;
+    setBusy('사진 올리는 중…'); setErr(''); setUsed('');
+    try {
+      const { job } = await ddesign.plan({
+        image: { name: 'p0.jpg', content_b64: await shrinkJpegB64(input.photo, 1600) },
+        name: input.name, volume: input.volume, brand: input.brand, manufacturer: input.manufacturer,
+        cat_full: input.cat_full, sale_price: input.sale, delivery: input.delivery,
+        spec_rows: input.rows.filter(([k, v]) => k.trim() && v.trim()), source, extra,
+      });
+      const r = await waitJob<PlanResult>(job, setBusy);
+      setRes(r); setPlan(r.plan); setChecks(r.checks);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(''); }
+  }
+
+  // 고칠 때마다 0.7초 뒤 다시 검사
+  const first = useRef(true);
+  useEffect(() => {
+    if (!plan || !res) return;
+    if (first.current) { first.current = false; return; }
+    const t = setTimeout(() => {
+      ddesign.check(plan, res.facts).then(r => setChecks(r.checks)).catch(() => {});
+    }, 700);
+    return () => clearTimeout(t);
+  }, [plan, res]);
+
+  async function useText() {
+    if (!plan || !res) return;
+    const bad = checks.filter(c => c.level === 'bad').length;
+    if (bad && !confirm(`위반 소지 ${bad}건이 남아 있습니다. 그래도 상세설명에 넣을까요?`)) return;
+    try {
+      const r = await ddesign.text(plan, res.facts);
+      onUseText(r.text); setUsed('✅ 상세설명에 넣었습니다 — 위 📝 상세설명에서 확인하세요');
+    } catch (e) { setErr((e as Error).message); }
+  }
+
+  const set = (p: Partial<Plan>) => setPlan(x => x && { ...x, ...p });
+  const setSec = (i: number, p: Partial<Section>) =>
+    setPlan(x => x && { ...x, sections: x.sections.map((s, j) => j === i ? { ...s, ...p } : s) });
+  const move = (i: number, d: number) => setPlan(x => {
+    if (!x) return x;
+    const a = [...x.sections]; const j = i + d;
+    if (j < 0 || j >= a.length) return x;
+    [a[i], a[j]] = [a[j], a[i]]; return { ...x, sections: a };
+  });
+  const del = (i: number) => setPlan(x => x && { ...x, sections: x.sections.filter((_, j) => j !== i) });
+  const add = (type: string) => setPlan(x => x && {
+    ...x, sections: [...x.sections, { type, title: '', body: '', items: [], overlay: '', visual: '', facts: [] }],
+  });
+
+  const nBad = checks.filter(c => c.level === 'bad').length;
+  const nWarn = checks.filter(c => c.level === 'warn').length;
+
+  return (
+    <details className="border border-violet-200 rounded-lg p-2 text-sm">
+      <summary className="text-xs font-semibold cursor-pointer text-violet-800">
+        🎨 상세페이지 기획안 <span className="font-normal text-gray-500">(선택 · AI가 구성·카피를 제안)</span>
+        {plan && <span className={clsx('ml-1 font-normal', nBad ? 'text-red-600' : 'text-green-700')}>
+          · {nBad ? `위반 소지 ${nBad}` : '위반 소지 없음'}{nWarn ? ` · 확인 ${nWarn}` : ''}</span>}
+      </summary>
+      <div className="space-y-2 mt-2">
+        <div className="text-[11px] text-gray-500">
+          화면 값으로 <b>사실표</b>를 만들고, AI는 사실표 안의 내용만 씁니다. 금지어와 사실표에 없는 숫자는 빨간색으로 표시됩니다.
+          {meta?.is_admin && <> · <Link href="/admin/detail-prompts" className="underline text-violet-700">⚙️ 프롬프트 관리</Link></>}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs text-gray-500">상품 출처
+            <select value={source} onChange={e => setSource(e.target.value)} className={inp}>
+              {Object.entries(meta?.sources || { costco: '코스트코 상품' }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
+          <label className="text-xs text-gray-500">추가 요청 (선택)
+            <input value={extra} onChange={e => setExtra(e.target.value)} placeholder="예: 캠핑용으로 강조" className={inp} />
+          </label>
+        </div>
+        <button onClick={make} disabled={disabled || !!busy || !input.photo || !input.name.trim()}
+          className="w-full bg-violet-600 text-white rounded-lg py-2 text-sm disabled:opacity-40">
+          {busy ? `⏳ ${busy}` : plan ? '🔄 기획안 다시 만들기' : '✨ 기획안 만들기'}
+        </button>
+        {err && <div className="text-xs text-red-700 bg-red-50 rounded p-2">❌ {err}</div>}
+
+        {plan && res && (
+          <div className="space-y-2">
+            <div className="text-[11px] text-gray-400">프롬프트 v{res.version} · {res.provider || 'AI'} · 카테고리 규칙: {meta?.categories[res.cat_key] || res.cat_key}</div>
+
+            {!!checks.length && (
+              <ul className="text-xs space-y-0.5">
+                {checks.map((c, i) => (
+                  <li key={i} className={clsx('rounded px-2 py-1',
+                    c.level === 'bad' ? 'bg-red-50 text-red-700' : c.level === 'warn' ? 'bg-amber-50 text-amber-800' : 'bg-gray-50 text-gray-500')}>
+                    {c.level === 'bad' ? '⛔' : c.level === 'warn' ? '⚠️' : 'ℹ️'} {c.where}: {c.msg}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-xs text-gray-500">톤
+                <select value={plan.tone} onChange={e => set({ tone: e.target.value })} className={inp}>
+                  {Object.entries(meta?.tones || {}).map(([k, v]) => <option key={k} value={k}>{v.split(' — ')[0]}</option>)}
+                </select>
+              </label>
+              <label className="text-xs text-gray-500">타깃
+                <input value={plan.target} onChange={e => set({ target: e.target.value })} className={inp} />
+              </label>
+            </div>
+            <label className="block text-xs text-gray-500">헤드카피
+              <input value={plan.headline} onChange={e => set({ headline: e.target.value })} className={clsx(inp, 'font-semibold text-sm')} />
+            </label>
+            {!!plan.headline_alts.length && (
+              <div className="flex flex-wrap gap-1">
+                {plan.headline_alts.map((h, i) => (
+                  <button key={i} className="text-[11px] border rounded-full px-2 py-0.5 text-gray-600"
+                    onClick={() => set({ headline: h, headline_alts: plan.headline_alts.map((x, j) => j === i ? plan.headline : x) })}>
+                    ↔ {h}
+                  </button>
+                ))}
+              </div>
+            )}
+            <label className="block text-xs text-gray-500">서브카피
+              <input value={plan.subcopy} onChange={e => set({ subcopy: e.target.value })} className={inp} />
+            </label>
+
+            {plan.sections.map((s, i) => (
+              <div key={i} className="border rounded-lg p-2 space-y-1 bg-gray-50/50">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-semibold">{i + 1}. {s.type} <span className="font-normal text-gray-400">{meta?.sections[s.type]?.split(' (')[0]}</span></span>
+                  <span className="flex gap-1">
+                    <button onClick={() => move(i, -1)} className="text-xs border rounded px-1.5">▲</button>
+                    <button onClick={() => move(i, 1)} className="text-xs border rounded px-1.5">▼</button>
+                    <button onClick={() => del(i)} className="text-xs border rounded px-1.5 text-gray-500">✕</button>
+                  </span>
+                </div>
+                <input value={s.title} onChange={e => setSec(i, { title: e.target.value })} placeholder="제목" className={inp} />
+                {(s.body || !s.items.length) && (
+                  <textarea value={s.body} rows={2} onChange={e => setSec(i, { body: e.target.value })} placeholder="본문" className={inp} />
+                )}
+                {(!!s.items.length || ['empathy', 'features', 'howto'].includes(s.type)) && (
+                  <textarea value={s.items.join('\n')} rows={Math.max(2, s.items.length)} placeholder="항목 (한 줄에 하나)"
+                    onChange={e => setSec(i, { items: e.target.value.split('\n') })} className={inp} />
+                )}
+                <div className="grid grid-cols-2 gap-1">
+                  <input value={s.overlay} onChange={e => setSec(i, { overlay: e.target.value })} placeholder="이미지 위 문구" className={inp} />
+                  <input value={s.visual} onChange={e => setSec(i, { visual: e.target.value })} placeholder="사진 연출 지시" className={inp} />
+                </div>
+                {!!s.facts.length && <div className="text-[10px] text-gray-400">근거: {s.facts.join(', ')}</div>}
+              </div>
+            ))}
+            <select value="" onChange={e => e.target.value && add(e.target.value)} className={inp}>
+              <option value="">+ 섹션 추가</option>
+              {Object.entries(meta?.sections || {}).map(([k, v]) => <option key={k} value={k}>{k} — {v}</option>)}
+            </select>
+
+            {!!plan.missing.length && (
+              <div className="text-xs bg-blue-50 text-blue-900 rounded p-2">
+                <b>사실표에 없어 못 쓴 정보</b> — 알고 있으면 한글표시사항에 항목으로 더한 뒤 다시 만드세요
+                <ul className="list-disc pl-4">{plan.missing.map((m, i) => <li key={i}>{m}</li>)}</ul>
+              </div>
+            )}
+            {!!plan.risk_notes.length && (
+              <div className="text-xs bg-amber-50 text-amber-900 rounded p-2">
+                <b>AI가 짚은 확인 사항</b>
+                <ul className="list-disc pl-4">{plan.risk_notes.map((m, i) => <li key={i}>{m}</li>)}</ul>
+              </div>
+            )}
+            <details className="text-xs">
+              <summary className="cursor-pointer text-gray-500">📋 사실표 ({res.facts.length}개) — AI가 쓸 수 있는 근거</summary>
+              <ul className="mt-1 space-y-0.5">
+                {res.facts.map(f => <li key={f.id}><b>{f.id}</b> {f.k}: {f.v} <span className="text-gray-400">({f.src})</span></li>)}
+              </ul>
+            </details>
+
+            <button onClick={useText} className="w-full border border-violet-400 text-violet-800 rounded-lg py-2 text-sm">
+              📝 이 기획안으로 상세설명 채우기
+            </button>
+            <div className="text-[11px] text-gray-400">디자인 이미지(860px)는 다음 단계에서 붙습니다. 지금은 기획안의 글이 상세설명으로 들어갑니다.</div>
+            {used && <div className="text-xs text-green-700">{used}</div>}
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}

@@ -1,0 +1,49 @@
+/**
+ * 🎨 상세페이지 기획안 API 클라이언트 — 파이썬 API(/api/nreg/design/*).
+ * 사실표·프롬프트 조립·AI 호출·검사(금지어·사실표에 없는 숫자)는 전부 파이썬(detail_design)이 한다.
+ * 작업 결과는 사진 등록과 같은 작업표(/api/nreg/job/{id})로 기다린다.
+ */
+import { call } from './billing';
+import { Img, Delivery } from './nreg';
+
+export interface Fact { id: string; k: string; v: string; src: string }
+export interface Section {
+  type: string; title: string; body: string; items: string[];
+  overlay: string; visual: string; facts: string[];
+}
+export interface Plan {
+  tone: string; target: string; headline: string; headline_alts: string[]; subcopy: string;
+  sections: Section[]; missing: string[]; risk_notes: string[];
+}
+export interface Check { level: 'bad' | 'warn' | 'info'; where: string; msg: string }
+export interface PlanResult {
+  plan: Plan; checks: Check[]; facts: Fact[]; version: number; cat_key: string; provider: string;
+}
+export interface DesignMeta {
+  tones: Record<string, string>; sections: Record<string, string>;
+  sources: Record<string, string>; categories: Record<string, string>; is_admin: boolean;
+}
+export interface PromptLayers {
+  role: string; common: string; tone_guide: string;
+  source: Record<string, string>; category: Record<string, string>;
+}
+export interface PromptCfg { version: number; at: string; by: string; layers: PromptLayers; banned: string[] }
+
+export interface PlanReq {
+  image: Img; name: string; volume: string; brand: string; manufacturer: string; cat_full: string;
+  sale_price: number; delivery: Delivery | null; spec_rows: string[][];
+  extra_facts?: { k: string; v: string; src?: string }[]; source: string; extra: string;
+}
+
+const B = '/api/nreg/design';
+export const ddesign = {
+  meta: () => call<DesignMeta>('GET', `${B}/meta`),
+  plan: (r: PlanReq) => call<{ job: string }>('POST', `${B}/plan`, r),
+  check: (plan: Plan, facts: Fact[]) => call<{ checks: Check[] }>('POST', `${B}/check`, { plan, facts }),
+  text: (plan: Plan, facts: Fact[]) => call<{ text: string }>('POST', `${B}/text`, { plan, facts }),
+  prompts: () => call<{ cfg: PromptCfg; default: PromptCfg; history: { version: number; at: string; by: string }[] }>('GET', `${B}/prompts`),
+  save: (layers: PromptLayers, banned: string[]) => call<{ cfg: PromptCfg }>('POST', `${B}/prompts`, { layers, banned }),
+  rollback: (v: number) => call<{ cfg: PromptCfg }>('POST', `${B}/prompts/rollback/${v}`),
+  preview: (source: string, cat: string) =>
+    call<{ system: string; user: string }>('GET', `${B}/prompts/preview?source=${source}&cat=${cat}`),
+};
