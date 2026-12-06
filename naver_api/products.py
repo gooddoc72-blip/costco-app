@@ -18,17 +18,23 @@ def load_naver_category_cache(client_id, client_secret, force_refresh=False):
     반환: ([{"id": str, "full_name": str}], error_msg)
     """
     import os, json as _json
+    import time as _time
     cache_path = _get_category_cache_path()
+    _old = None
     if not force_refresh and os.path.exists(cache_path):
         try:
             with open(cache_path, encoding="utf-8") as f:
-                return _json.load(f), None
+                _old = _json.load(f)
         except Exception:
-            pass
+            _old = None
+        # 네이버는 카테고리를 개편한다 — 30일 넘은 목록은 없어진 번호가 섞여 등록이
+        #   'leafCategoryId 유효하지 않음'(400)으로 실패한다. 새로 받되 실패하면 옛 목록을 쓴다.
+        if _old and (_time.time() - os.path.getmtime(cache_path)) < 30 * 86400:
+            return _old, None
 
     token, err = get_token(client_id, client_secret)
     if not token:
-        return [], err
+        return (_old, None) if _old else ([], err)
     headers = {"Authorization": f"Bearer {token}"}
     try:
         resp = requests.get(
@@ -38,18 +44,50 @@ def load_naver_category_cache(client_id, client_secret, force_refresh=False):
             timeout=20,
         )
         if resp.status_code != 200:
+            if _old:
+                return _old, None
             return [], f"카테고리 조회 실패({resp.status_code})"
         all_cats = resp.json() if isinstance(resp.json(), list) else []
         leaf_cats = [
             {"id": str(c["id"]), "full_name": c.get("wholeCategoryName", c.get("name", ""))}
             for c in all_cats if c.get("last") and c.get("id")
         ]
+        if not leaf_cats:
+            if _old:
+                return _old, None
+            return [], "카테고리 목록이 비어 있습니다"
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         with open(cache_path, "w", encoding="utf-8") as f:
             _json.dump(leaf_cats, f, ensure_ascii=False)
         return leaf_cats, None
     except Exception as e:
+        if _old:
+            return _old, None
         return [], str(e)
+
+
+def leaf_category_map(client_id, client_secret, force_refresh=False):
+    """{카테고리ID: 전체 경로} — 지금 등록할 수 있는(맨 아래 단계) 카테고리만. 못 받으면 {}."""
+    cats, _ = load_naver_category_cache(client_id, client_secret, force_refresh=force_refresh)
+    return {str(c.get("id")): c.get("full_name") or "" for c in (cats or []) if c.get("id")}
+
+
+def check_leaf_category(client_id, client_secret, cat_id):
+    """등록 전 점검 — cat_id가 맨 아래 단계 카테고리인가. 반환: (ok, 전체 경로 또는 사유).
+
+    목록에 없으면 한 번 새로 받아 다시 본다(네이버가 새로 만든 카테고리일 수 있다).
+    목록 자체를 못 받으면 막지 않는다(점검 못 함 ≠ 틀림)."""
+    cid = str(cat_id or "").strip()
+    m = leaf_category_map(client_id, client_secret)
+    if not m:
+        return True, ""
+    if cid in m:
+        return True, m[cid]
+    m = leaf_category_map(client_id, client_secret, force_refresh=True)
+    if not m or cid in m:
+        return True, m.get(cid, "") if m else ""
+    return False, (f"카테고리 {cid}는 네이버에 등록할 수 있는 맨 아래 단계 카테고리가 아닙니다 "
+                   "(중간 단계이거나 네이버가 없앤 번호) — 카테고리를 다시 검색해 고르세요.")
 
 
 
@@ -121,6 +159,10 @@ def category_from_models(name, client_id, client_secret):
     if _key in _MODEL_CAT_CACHE:
         return _MODEL_CAT_CACHE[_key]
     _want = set(_category_terms(_key)) | {t.lower() for t in _re_mod.findall(r"[A-Za-z]{3,}", _key)}
+    # 모델에 붙은 카테고리가 '생활/건강' 같은 상위 단계거나 없어진 번호면 등록이
+    #   'leafCategoryId 유효하지 않음'으로 실패한다(땅콩버터 → 생활/건강, 12/6).
+    #   지금 등록할 수 있는 카테고리 목록에 있는 것만 센다.
+    _leaf = leaf_category_map(client_id, client_secret)
     res = (None, "", "")
     for q in _model_queries(_key):
         models, err = search_product_models(client_id, client_secret, q)
@@ -130,14 +172,18 @@ def category_from_models(name, client_id, client_secret):
             continue
         votes = {}
         for m in models[:10]:
+            if _leaf and str(m["category_id"]) not in _leaf:
+                continue
             mn = str(m["name"])
             ov = sum(1 for t in _want if t and t.lower() in mn.lower())
             v = votes.setdefault(m["category_id"], {"n": 0, "ov": 0, "full": m["category_name"], "model": mn})
             v["n"] += 1
             v["ov"] = max(v["ov"], ov)
+        if not votes:
+            continue
         best_id, b = max(votes.items(), key=lambda kv: (kv[1]["ov"] > 0, kv[1]["n"], kv[1]["ov"]))
         if b["ov"] >= 1 and (b["n"] >= 2 or b["ov"] >= 2):
-            full = b["full"]
+            full = _leaf.get(str(best_id)) or b["full"]
             if not full:
                 for c in (load_naver_category_cache(client_id, client_secret)[0] or []):
                     if c["id"] == best_id:
@@ -811,6 +857,12 @@ def register_product(client_id, client_secret, product_info):
     _missing = ([] if _cat else ["카테고리"]) + ([] if _img else ["대표이미지"])         + ([] if _price > 0 else ["판매가"])
     if _missing:
         return None, "등록 전 확인 필요: " + "·".join(_missing) + "가 비어 있습니다."
+    try:
+        _ok_cat, _why_cat = check_leaf_category(client_id, client_secret, _cat)
+    except Exception:
+        _ok_cat, _why_cat = True, ""
+    if not _ok_cat:
+        return None, _why_cat
     # 네이버는 판매가를 10원 단위로만 받는다. 올림해서 맞춘다(내리면 마진이 준다).
     if _price % 10:
         _price = ((_price // 10) + 1) * 10
