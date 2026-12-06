@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상세페이지 디자인 기획안</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work — 승인 전 기획 문서, 결론 먼저, 차분한 본문
+   IDEA 상세페이지 자체: 860px 세로로 이어지는 한 장의 판매 페이지 견본
+   PICTURE 다섯 단계 노선(③④가 새 역) + 완성될 상세페이지 휴대폰 견본
+   COLOUR 흰 바탕, 먹색 글자, 식품 포장 같은 토마토 레드 하나, 보조 크림
+   TYPE IBM Plex Sans KR 700 제목 + 400 본문
+   LAYOUT 노트북: 제목·결론 위, 노선 아래 전폭, 견본은 오른쪽 / 휴대폰: 제목→노선→견본 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#16161a,#ecebe8);--mute:light-dark(#5c5c66,#a3a3ad);--line:light-dark(#e3e1dc,#2f2f33);--soft:light-dark(#f7f3ec,#1c1b19);--red:light-dark(#d6331f,#ff6a52);--red2:light-dark(#fbe6e1,#3a1f1a);--ok:light-dark(#1f7a45,#5fd08f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-x:clip;word-break:keep-all}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1100px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.1;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance}
+h2{font-size:26px;line-height:1.25;letter-spacing:-.01em;margin:0 0 14px}
+h3{font-size:18px;margin:26px 0 8px}
+p{margin:0 0 12px;max-width:68ch}
+.lead{font-size:18px;max-width:62ch}
+.meta{color:var(--mute);font-size:14px;margin-bottom:18px}
+.status{display:inline-block;background:var(--red2);color:var(--red);font-weight:700;font-size:14px;padding:3px 10px;border-radius:4px;margin-bottom:14px}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg)}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:6px 12px;border-radius:999px;border:1px solid var(--line)}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--red);color:var(--red)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.hero{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+.route{margin-top:26px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:relative}
+.route::before{content:"";position:absolute;left:10%;right:10%;top:23px;height:8px;background:var(--ink);border-radius:4px}
+.stop{position:relative;text-align:center;padding:0 4px}
+.dot{width:54px;height:54px;margin:0 auto 10px;border-radius:50%;background:var(--bg);border:6px solid var(--ink);display:grid;place-items:center;font-weight:700;position:relative}
+.stop.new .dot{border-color:var(--red);background:var(--red);color:#fff}
+.stop b{display:block;font-size:15px}
+.stop span{display:block;font-size:13px;color:var(--mute);line-height:1.45}
+.stop.new b{color:var(--red)}
+.legend{margin-top:16px;font-size:14px;color:var(--mute)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--red);margin-right:6px;vertical-align:-1px}
+.phone{border:10px solid var(--ink);border-radius:30px;overflow:hidden;background:#fff;color:#2a2018;max-width:300px;margin:0 auto;box-shadow:0 18px 30px -18px rgba(0,0,0,.35)}
+.ph-top{height:150px;background:linear-gradient(160deg,#f6ecd9,#e9d3b0);display:grid;place-items:center;position:relative}
+.jar{width:70px;height:88px;border-radius:12px 12px 16px 16px;background:linear-gradient(90deg,#b8742f,#d99a52 45%,#a9672a);position:relative}
+.jar::before{content:"";position:absolute;left:-4px;right:-4px;top:-14px;height:18px;border-radius:6px;background:#3d2a1a}
+.jar::after{content:"";position:absolute;left:12px;right:12px;top:26px;height:30px;border-radius:4px;background:#fff6e6}
+.ph-sec{padding:12px 14px;border-top:1px solid #efe5d3;background:#fffaf2}
+.ph-h{font-weight:700;font-size:15px;line-height:1.3;text-align:center}
+.ph-s{font-size:11px;color:#7a6650;text-align:center}
+.chk{font-size:11px;line-height:1.7}
+.chk div::before{content:"✔ ";color:#b8742f}
+.feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;font-size:10px}
+.feat div{background:#f3e6cf;border-radius:8px;padding:8px 2px}
+.feat b{display:block;font-size:11px}
+.scene{height:70px;border-radius:8px;background:linear-gradient(#f1dcc0,#e2c39b);position:relative;overflow:hidden}
+.scene::before{content:"";position:absolute;left:0;right:0;bottom:0;height:22px;background:#8f6a45}
+.scene::after{content:"연출 이미지";position:absolute;right:6px;bottom:3px;font-size:9px;color:#fff}
+.mini-jar{position:absolute;left:46%;bottom:14px;width:26px;height:32px;border-radius:5px;background:#c7843d}
+.spec{font-size:10px;width:100%;border-collapse:collapse}
+.spec td{border:1px solid #e6d9c3;padding:3px 5px}
+.spec td:first-child{background:#f3ece0;width:34%}
+.cap{font-size:13px;color:var(--mute);text-align:center;margin-top:10px}
+.soft{background:var(--soft)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:700;background:var(--soft)}
+.scroll{overflow-x:auto}
+.decide{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.decide div{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--bg)}
+.decide small{display:block;color:var(--mute);font-size:13px}
+.decide b{font-size:18px}
+.tones{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.tone{border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+.sw{height:64px;display:flex;align-items:flex-end;gap:6px;padding:10px}
+.sw i{width:22px;height:22px;border-radius:50%;border:2px solid rgba(255,255,255,.7)}
+.tone div:last-child{padding:10px 12px;font-size:14px}
+.tone code{font-size:13px;font-weight:700}
+pre{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px;line-height:1.55;margin:8px 0 6px}
+code{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace}
+.copy{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:6px 12px;min-height:36px;cursor:pointer}
+.copy:focus-visible{outline:2px solid var(--red)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}
+.screen{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--bg)}
+.screen h4{margin:0 0 10px;font-size:15px}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:14px;border-bottom:1px dashed var(--line);padding:7px 0}
+.row em{font-style:normal;color:var(--mute);font-size:13px;white-space:nowrap}
+.warn{background:var(--red2);color:var(--red);border-radius:8px;padding:8px 10px;font-size:13px;margin-top:10px}
+.btns{display:flex;justify-content:space-between;gap:8px;margin-top:12px;flex-wrap:wrap}
+.btns span{font-size:13px;border:1px solid var(--line);border-radius:8px;padding:7px 12px}
+.btns span.p{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.cors{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin:14px 0}
+.cors div{border-radius:12px;padding:14px;border:2px solid var(--line)}
+.cors .bad{border-color:var(--red)}
+.cors .good{border-color:var(--ok)}
+.cors b{display:block;margin-bottom:4px}
+.steps{display:grid;gap:10px}
+.step{display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;align-items:start;border-left:4px solid var(--ink);padding:4px 0 4px 14px}
+.step .n{font-size:26px;font-weight:700;line-height:1}
+.step.first{border-color:var(--red)}
+.step.first .n{color:var(--red)}
+ul{margin:0 0 12px;padding-left:20px}
+li{margin:3px 0}
+.ok{color:var(--ok);font-weight:700;white-space:nowrap}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+ table{font-size:13px}th,td{padding:7px 6px}
+ .stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}
+ .stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6.5em}
+ .stack td::before{content:attr(data-l);float:inline-start;width:6em;margin-inline-start:-6.5em;color:var(--mute);font-size:12px}
+ .route{grid-template-columns:minmax(0,1fr);gap:4px}
+ .route::before{left:23px;right:auto;top:20px;bottom:20px;width:8px;height:auto}
+ .stop{display:grid;grid-template-columns:54px minmax(0,1fr);gap:12px;text-align:left;align-items:center}
+ .dot{margin:0}
+ .cors{grid-template-columns:minmax(0,1fr)}
+}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap hero">
+  <div>
+   <span class="status">설계 확정 전 · 개발 시작 안 함</span>
+   <h1>네이버 상세페이지 디자인 기획안</h1>
+   <div class="meta">2026-12-06 · 코코비즈 /m 사진으로 네이버 등록 · 대상: 승인·개발·운영 담당</div>
+   <p class="lead">사진 등록 흐름에 <b>AI 기획안</b>과 <b>톤별 디자인</b> 두 단계를 넣어, 지금의 "상품명 + 설명 몇 줄 + 사진 나열" 상세페이지를 <b>860px 이미지형 전문 상세페이지</b>로 바꿉니다.</p>
+   <p>무거운 작업은 휴대폰 브라우저와 외부 AI가 맡아 PC(Streamlit)와 서버에 부담이 거의 없습니다. 두 새 단계는 건너뛸 수 있어 기존 등록 방식도 그대로 남습니다.</p>
+   <p><b>12/6 추가</b> — 대상을 코스트코 상품에서 <b>사입 상품·자체 브랜드 상품</b>까지 넓히고, 역할을 나눈 AI가 함께 만드는 <b>에이전시 모드</b>, 페이지당 <b>비용표</b>, <b>프롬프트 설계</b>를 더했습니다. 외부 카피·프롬프트·모바일 UI 자료를 검증해 <b>카피 허용 조건</b>과 <b>모바일 표시 규칙</b>도 넣었습니다.</p>
+   <div class="route" aria-label="등록 흐름 다섯 단계">
+    <div class="stop"><div class="dot">1</div><div><b>사진 올리기</b><span>지금과 같음</span></div></div>
+    <div class="stop"><div class="dot">2</div><div><b>자동 분석</b><span>상품명·카테고리·판매가·표시사항</span></div></div>
+    <div class="stop new"><div class="dot">3</div><div><b>기획안</b><span>톤·카피·섹션 구성</span></div></div>
+    <div class="stop new"><div class="dot">4</div><div><b>디자인</b><span>템플릿·연출사진·이미지 만들기</span></div></div>
+    <div class="stop"><div class="dot">5</div><div><b>등록</b><span>이미지 업로드·상세 HTML 조립</span></div></div>
+   </div>
+   <div class="legend"><i></i>새로 추가하는 단계 (건너뛰기 가능)</div>
+  </div>
+  <figure style="margin:0">
+   <div class="phone" aria-label="완성될 상세페이지 견본">
+    <div class="ph-top"><div class="jar"></div></div>
+    <div class="ph-sec"><div class="ph-h">아침 한 스푼, 고소함이 다른 땅콩버터</div><div class="ph-s">코스트코 정품 · 1.36kg</div></div>
+    <div class="ph-sec"><div class="ph-h" style="font-size:13px;margin-bottom:4px">이런 분께 추천해요</div><div class="chk"><div>빵·과일과 간단한 아침을 찾는 분</div><div>대용량을 나눠 쓰고 싶은 분</div></div></div>
+    <div class="ph-sec"><div class="feat"><div><b>고소함</b>볶은 땅콩</div><div><b>대용량</b>1.36kg</div><div><b>간편</b>바로 발라요</div></div></div>
+    <div class="ph-sec"><div class="scene"><div class="mini-jar"></div></div></div>
+    <div class="ph-sec"><table class="spec"><tr><td>식품유형</td><td>땅콩버터</td></tr><tr><td>내용량</td><td>1.36kg</td></tr><tr><td>보관방법</td><td>직사광선을 피해 보관</td></tr></table></div>
+   </div>
+   <figcaption class="cap">warm_food 톤 견본 — 실제 결과는 제품마다 다릅니다 (예시)</figcaption>
+  </figure>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="문서 목차">
+ <a href="#decisions">결정 사항</a><a href="#scope">대상 상품</a><a href="#features">기능</a><a href="#agency">에이전시 모드</a><a href="#cost">비용</a><a href="#tones">톤</a><a href="#mobile">모바일 표시</a><a href="#prompt-design">프롬프트 설계</a><a href="#copy-rules">카피 허용 조건</a><a href="#prompts">프롬프트 관리</a><a href="#screens">화면</a><a href="#structure">구조</a><a href="#perf">성능 검증</a><a href="#canvas">캡처 제약</a><a href="#plan">개발 계획</a><a href="#open">미결</a>
+</nav>
+
+<section class="band soft" id="decisions">
+ <div class="wrap">
+  <h2>네 가지는 정해졌습니다 (2026-12-05)</h2>
+  <div class="decide">
+   <div><small>상세페이지 방식</small><b>이미지 방식</b><p style="margin:6px 0 0;font-size:14px">가로 860px 긴 이미지</p></div>
+   <div><small>디자인 톤</small><b>제품에 따라 자동</b><p style="margin:6px 0 0;font-size:14px">AI가 고르고 화면에서 변경</p></div>
+   <div><small>프롬프트 관리</small><b>관리자만</b><p style="margin:6px 0 0;font-size:14px">카테고리별 세트·버전</p></div>
+   <div><small>AI 연출사진</small><b>넣는다</b><p style="margin:6px 0 0;font-size:14px">실제 제품 기반, '연출 이미지' 표시</p></div>
+  </div>
+  <p style="margin-top:16px">적용 화면은 <b>/m 네이버 등록</b>이 먼저입니다. PC(Streamlit) 등록 화면은 이번에 손대지 않습니다.</p>
+ </div>
+</section>
+
+<section class="band" id="scope">
+ <div class="wrap">
+  <h2>코스트코 상품만이 아니라 사입·자체 브랜드 상품까지 만듭니다</h2>
+  <p>세 종류는 <b>사실을 어디서 가져오는지</b>와 <b>무엇으로 경쟁하는지</b>가 다릅니다. 그래서 상세페이지 제작 기능은 처음부터 상품 출처를 구분하는 구조로 만들고, 코스트코부터 순서대로 켭니다.</p>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>구분</th><th>사실 출처</th><th>경쟁 상황</th><th>상세페이지 핵심</th><th>기본 제작 방식</th><th>주의</th></tr></thead>
+   <tbody>
+    <tr><td><b>코스트코</b></td><td>상품 DB, 라벨 사진(한글표시사항)</td><td>같은 상품을 여러 판매자가 판매</td><td>정품·소분·용량·가격 정보 전달</td><td>빠른 제작</td><td>코스트코 상표·로고를 브랜드처럼 쓰지 않음</td></tr>
+    <tr><td><b>사입</b></td><td>공급사 사양서, 인증서(KC·수입신고), 받은 샘플 사진</td><td>똑같은 상품을 판매하는 곳이 많음 → 차별점 필요</td><td>구매자 고민 해결, 구성·묶음, 비교 근거</td><td>에이전시</td><td>공급사 사진 사용 허락 확인, 경쟁사 상세페이지 문구·이미지 복제 금지</td></tr>
+    <tr><td><b>자체 브랜드</b></td><td>제품 기획서, 성분·시험성적서, 브랜드 키트</td><td>브랜드로 기억되게 해야 함</td><td>브랜드 이야기, 일관된 디자인, 신뢰 근거</td><td>에이전시 + 브랜드 매니저</td><td>상품군 전체가 같은 톤·색·글꼴을 유지</td></tr>
+   </tbody>
+  </table></div>
+  <h3>그래서 바뀌는 설계</h3>
+  <ul>
+   <li><b>상품 사실표</b>: 출처가 달라도 같은 형식(항목·값·출처)으로 만듭니다. AI는 이 사실표 안의 숫자와 주장만 씁니다.</li>
+   <li><b>브랜드 키트</b>: 브랜드명, 슬로건, 브랜드 이야기, 고정 톤·색·글꼴, 로고, 꼭 넣을 문구·금지 문구, 대상 고객. 브랜드 상품은 <b>제품별 톤보다 브랜드 톤이 우선</b>합니다.</li>
+   <li><b>채널과 분리</b>: 결과물(섹션 이미지 + 텍스트 + 표)은 채널과 상관없이 저장하고, 네이버에 먼저 올립니다. 카페24 등 다른 채널은 조립 방식만 따로 붙입니다.</li>
+   <li><b>상품 발굴과 연결</b>: 트렌드 회의(<code>trend_council.py</code>)가 고른 주력 후보 → 사입·브랜드 결정 → 상세페이지 제작 → 등록 → 판매 성과로 이어집니다.</li>
+  </ul>
+ </div>
+</section>
+
+<section class="band soft" id="features">
+ <div class="wrap">
+  <h2>AI가 먼저 기획하고, 사람이 고친 뒤 디자인합니다</h2>
+  <h3>기획안 (AI)</h3>
+  <p>대표 사진, 상품명, 카테고리, 한글표시사항, 용량, 판매 단위를 받아 아래 JSON을 냅니다. 화면에서 톤·카피·섹션 순서·항목을 고칠 수 있습니다.</p>
+  <pre id="json">{"tone": "warm_food", "target": "1~2인 가구, 바쁜 아침",
+ "headline": "…", "subcopy": "…",
+ "sections": [
+   {"type": "hero", "photo": 1},
+   {"type": "empathy", "title": "이런 분께 추천해요", "items": ["…", "…", "…"]},
+   {"type": "features", "items": [{"icon": "🥛", "title": "…", "body": "…"}]},
+   {"type": "lifestyle", "scene": "아침 식탁 위", "ai_photo": true},
+   {"type": "howto", "steps": ["…", "…"]},
+   {"type": "spec"}, {"type": "costco"}, {"type": "notice"}]}</pre>
+  <button class="copy" data-t="json">복사</button>
+  <p style="margin-top:14px"><b>금지어 검사</b> — 생성 뒤 금지어 목록과 대조해 걸린 곳을 빨간색으로 표시하고, 고치지 않으면 등록 버튼에 경고가 뜹니다. 질병 예방·치료(면역력·치료·예방), 최상급(최고·1위·100%), 근거 없는 '무첨가'처럼 식품 표시·광고 규정 위반 소지가 있는 표현이 대상입니다.</p>
+
+  <h3>섹션 블록</h3>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>블록</th><th>내용</th></tr></thead>
+   <tbody>
+    <tr><td>hero</td><td>큰 제품 사진 + 헤드카피·서브카피</td></tr>
+    <tr><td>empathy</td><td>"이런 분께 추천해요" 체크리스트</td></tr>
+    <tr><td>features</td><td>핵심 특징 3~5칸 (아이콘 + 제목 + 한 줄)</td></tr>
+    <tr><td>photo</td><td>사진 한 장 + 설명</td></tr>
+    <tr><td>lifestyle</td><td>AI 연출사진 + '연출 이미지' 표시</td></tr>
+    <tr><td>size</td><td>크기 비교 — 손·일반 제품 옆에 둔 사진 + 실제 크기 (대용량 상품 반품 예방)</td></tr>
+    <tr><td>howto</td><td>사용·보관·조리 단계</td></tr>
+    <tr><td>spec</td><td>구성·용량 요약</td></tr>
+    <tr><td>costco</td><td>코스트코 정품·소분 안내</td></tr>
+    <tr><td>notice</td><td>배송·교환 안내</td></tr>
+   </tbody>
+  </table></div>
+  <p style="margin-top:10px">제품 상세정보 표(한글표시사항)는 이미지가 아니라 지금처럼 <b>HTML 표</b>로 둡니다.</p>
+
+  <h3>AI 연출사진</h3>
+  <ul>
+   <li><b>실제 제품 사진을 입력으로</b> 장면만 만듭니다. 예: "이 제품을 아침 식탁 위에 둔 사진, 포장의 글자·색·모양은 그대로".</li>
+   <li>한 페이지에 1~2장, 사진 아래에 작게 <b>'연출 이미지'</b>를 표시합니다. 실제와 다르게 보이는 표시·광고를 피하기 위해서입니다.</li>
+   <li>🔄 다시 만들기, 🗑 빼기를 둡니다.</li>
+   <li>Gemini 이미지 생성 모델을 씁니다(Claude는 이미지를 만들지 못함). 운영 서버 키로 <b>시험 호출해 쓸 수 있음을 확인</b>했습니다(12/6, 이미지 모델 6종 사용 가능).</li>
+  </ul>
+
+  <h3>네이버에 올라가는 상세 HTML</h3>
+  <div class="steps">
+   <div class="step"><div class="n">1</div><div>상단 공통 이미지 (지금 설정 그대로)</div></div>
+   <div class="step first"><div class="n">2</div><div><b>디자인 이미지 1~N장</b> — 860px, 섹션별로 나눔</div></div>
+   <div class="step first"><div class="n">3</div><div><b>텍스트</b> — 헤드카피 + 핵심 특징. 이미지만 있으면 검색엔진·화면낭독기가 못 읽어서 글자로도 남깁니다</div></div>
+   <div class="step"><div class="n">4</div><div>제품 상세정보 표 (지금 HTML 표 그대로)</div></div>
+   <div class="step"><div class="n">5</div><div>하단 공통 이미지</div></div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="agency">
+ <div class="wrap">
+  <h2>에이전시 모드: 역할을 나눈 AI가 차례로 만들고, 순서와 숫자는 코드가 쥡니다</h2>
+  <p>한 번의 AI 호출로 기획부터 카피까지 다 시키는 대신, <b>조사·기획·카피·디자인·검수</b>를 맡은 AI를 차례로 부릅니다. 이미 운영 중인 트렌드 에이전트 회의(<code>trend_council.py</code>)와 같은 방식입니다: 우리 서버 파이썬이 역할별로 AI를 부르고, <b>진행 순서·되돌림 횟수·숫자는 코드가 정합니다</b>.</p>
+  <div class="steps">
+   <div class="step"><div class="n">0</div><div><b>자료 수집 · 코드</b> — 상품 사실표(상품 DB·라벨·사양서), 네이버 쇼핑 상위 경쟁상품 제목·가격대, 검색량(<code>keyword_volume</code>), 블로그 언급(<code>blog_posts</code>), 브랜드 키트. <b>여기 숫자는 AI가 바꿀 수 없습니다.</b></div></div>
+   <div class="step first"><div class="n">1</div><div><b>리서처</b> · Gemini 3.1 lite — 구매자가 궁금해하는 점, 불만, 경쟁상품과 다른 점 → 인사이트 메모</div></div>
+   <div class="step first"><div class="n">2</div><div><b>기획자</b> · Gemini 3.1 lite — 타깃, 핵심 장점 3개, 톤, 섹션 순서 → 기획안 JSON (빠른 제작과 같은 형식)</div></div>
+   <div class="step first"><div class="n">3</div><div><b>카피라이터</b> · Gemini 3.1 lite — 섹션별 제목·본문. 숫자·주장마다 사실표 번호를 붙입니다</div></div>
+   <div class="step first"><div class="n">4</div><div><b>아트디렉터</b> · Gemini 3.1 lite + 이미지 모델 — 섹션 레이아웃, 사진 배정, 연출사진 프롬프트 → 이미지 생성(동시에)</div></div>
+   <div class="step first"><div class="n">5</div><div><b>브랜드 매니저</b> · 브랜드 상품만 — 브랜드 키트와 어긋나는 말투·색·문구를 찾습니다</div></div>
+   <div class="step first"><div class="n">6</div><div><b>검수관</b> · Claude Sonnet — 사실표와 대조해 틀린 숫자, 효능 과장, 표시·광고 금지 표현을 찾습니다. 다른 회사 모델이라 같은 실수를 덜 합니다. 불합격이면 카피라이터에게 <b>1회만</b> 되돌립니다</div></div>
+   <div class="step"><div class="n">7</div><div><b>규칙 검사 · 코드</b> — 금지어 사전, 본문의 숫자가 사실표에 있는지, 이미지 크기, 섹션 수</div></div>
+   <div class="step"><div class="n">8</div><div><b>관리자 확인 · 사람</b> — 기획안·디자인 화면에서 고친 뒤 등록</div></div>
+  </div>
+  <h3>설계 원칙</h3>
+  <ul>
+   <li><b>총괄 AI를 두지 않습니다.</b> AI가 진행 순서까지 정하면 결과가 들쭉날쭉하고 비용을 예측할 수 없습니다.</li>
+   <li>에이전트끼리는 <b>정해진 JSON만</b> 주고받습니다. 자유 대화는 토큰과 오류만 늘립니다.</li>
+   <li>단계가 실패하면 그 단계만 건너뛰고 빠른 제작 결과로 대신합니다. 화면은 똑같이 기획안 → 디자인으로 이어집니다.</li>
+   <li>단계별 결과(회의록)를 상세페이지마다 저장해, 결과가 이상할 때 어느 단계에서 틀렸는지 봅니다.</li>
+   <li>리뷰 수집은 한계가 있습니다: 네이버 상품 리뷰를 가져오는 공식 API가 없어, 리서처는 쇼핑 검색 결과와 이미 쌓이는 블로그 글만 씁니다.</li>
+  </ul>
+  <h3>언제 어느 방식을 쓰나</h3>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>방식</th><th>쓰는 곳</th><th>단계</th><th>시간</th></tr></thead>
+   <tbody>
+    <tr><td><b>빠른 제작</b> (기본)</td><td>코스트코 일반 상품</td><td>자료 수집 → 기획안 1회 → 규칙 검사</td><td>약 20~30초</td></tr>
+    <tr><td><b>에이전시</b></td><td>사입 상품, 코스트코 고가·주력 상품</td><td>0~4 → 6~8</td><td>약 1~1.5분</td></tr>
+    <tr><td><b>에이전시 + 브랜드</b></td><td>자체 브랜드 상품</td><td>0~8 전부</td><td>약 1.5~2분</td></tr>
+   </tbody>
+  </table></div>
+  <p style="margin-top:12px"><b>작게 시작합니다.</b> 처음에는 자료 수집 → 기획(리서치 포함) → 제작(카피·디자인 한 번에) → 검수 → 규칙 검사의 4단계로 만들고, 몇십 개를 만들어 관리자가 고친 양을 빠른 제작과 비교한 뒤 효과가 보이면 카피와 디자인을 나눕니다. 1분 넘는 작업은 지금 있는 <code>/api/nreg</code> 백그라운드 작업 방식으로 돌리고, 2GB 서버라 동시에 1건만 돌립니다.</p>
+ </div>
+</section>
+
+<section class="band soft" id="cost">
+ <div class="wrap">
+  <h2>페이지 1개에 약 170~250원, 비용의 대부분은 연출사진입니다</h2>
+  <p>환율 1,400원 기준 추정입니다. 이미지 1장 단가만 운영 서버 키로 실측했고(12/6), 텍스트는 토큰 수를 어림한 값입니다. 운영하면서 <code>ai_usage_log</code>(feature <code>detail</code>, 역할별)로 실측해 고칩니다.</p>
+  <h3>단가</h3>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>모델</th><th>쓰는 곳</th><th>단가</th><th>근거</th></tr></thead>
+   <tbody>
+    <tr><td>Gemini 3.1 flash-lite</td><td>기획·리서치·카피·디자인 지시</td><td>입력 $0.25 · 출력 $1.5 / 100만 토큰</td><td>공식 가격</td></tr>
+    <tr><td>Claude Sonnet</td><td>검수관</td><td>입력 $2 · 출력 $10 / 100만 토큰</td><td>공식 가격</td></tr>
+    <tr><td>gemini-2.5-flash-image</td><td>연출사진</td><td><b>1장 약 55원</b> ($0.039)</td><td>실측: 7.2초, 이미지 토큰 1,290</td></tr>
+    <tr><td>gemini-3.1-flash-image</td><td>연출사진(고품질 후보)</td><td>1장 약 94원 (1K) · 약 63원 (512px)</td><td>공식 가격</td></tr>
+    <tr><td>gemini-3-pro-image</td><td>연출사진(최고품질 후보)</td><td>미확인</td><td>호출 성공(12.5초), 가격 확인 필요</td></tr>
+   </tbody>
+  </table></div>
+  <h3>페이지 1개</h3>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>항목</th><th>빠른 제작</th><th>에이전시</th><th>에이전시 + 브랜드</th></tr></thead>
+   <tbody>
+    <tr><td>텍스트 AI (Gemini)</td><td>약 4~12원 (1회)</td><td>약 20~30원 (4회)</td><td>약 25~35원 (5회)</td></tr>
+    <tr><td>검수 (Claude Sonnet)</td><td>—</td><td>약 30~50원</td><td>약 30~50원</td></tr>
+    <tr><td>되돌림 1회 (불합격 시)</td><td>—</td><td>+약 10~15원</td><td>+약 10~15원</td></tr>
+    <tr><td>연출사진 (55원/장)</td><td>3장 약 165원</td><td>3장 약 165원</td><td>5장 약 275원</td></tr>
+    <tr><td><b>합계</b></td><td><b>약 170~180원</b></td><td><b>약 220~260원</b></td><td><b>약 330~380원</b></td></tr>
+    <tr><td>월 100페이지</td><td>약 1.8만 원</td><td>약 2.4만 원</td><td>약 3.5만 원</td></tr>
+   </tbody>
+  </table></div>
+  <ul style="margin-top:12px">
+   <li>연출사진을 다시 만들 때마다 장당 55원이 더 듭니다. 한 페이지에 다시 만들기 횟수 한도를 둡니다(예: 3회).</li>
+   <li>고품질 이미지 모델(3.1-flash-image)로 바꾸면 3장 기준 페이지당 약 120원이 늘어납니다. 브랜드 상품에만 쓰는 방법도 있습니다.</li>
+   <li>에이전시로 바꿔서 늘어나는 비용은 <b>페이지당 50~80원</b>입니다. 사진은 두 방식이 같기 때문입니다.</li>
+  </ul>
+ </div>
+</section>
+
+<section class="band" id="tones">
+ <div class="wrap">
+  <h2>톤 여섯 가지 중 AI가 제품에 맞춰 고릅니다</h2>
+  <p>대표색은 제품 사진에서 뽑아 팔레트에 섞습니다. 그래서 같은 톤이어도 제품마다 색이 조금씩 다릅니다.</p>
+  <div class="tones" id="toneList"></div>
+ </div>
+</section>
+
+<section class="band soft" id="mobile">
+ <div class="wrap">
+  <h2>휴대폰에서 읽히게: 이미지 안 글자는 화면 글자의 2배 이상으로 만듭니다</h2>
+  <p>860px 이미지는 휴대폰(폭 약 390px)에서 <b>약 0.45배로 줄어</b> 보입니다. 이미지 안에 14px로 쓰면 화면에서는 6px쯤이라 읽을 수 없습니다. 아래 크기를 톤별 템플릿에 고정값으로 넣고, 관리자도 이보다 작게는 바꾸지 못하게 합니다.</p>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>용도</th><th>이미지 안 크기 (860px 기준)</th><th>휴대폰에서 보이는 크기</th></tr></thead>
+   <tbody>
+    <tr><td>본문</td><td><b>30px 이상</b></td><td>약 14px</td></tr>
+    <tr><td>작은 글씨(주석·'연출 이미지')</td><td>26px 이상</td><td>약 12px</td></tr>
+    <tr><td>섹션 제목</td><td>48~56px</td><td>약 22~25px</td></tr>
+    <tr><td>헤드카피</td><td>64px 이상</td><td>약 29px</td></tr>
+   </tbody>
+  </table></div>
+
+  <h3>모바일 UI 원칙 중 우리가 정할 수 있는 것만 적용합니다</h3>
+  <p>네이버 스마트스토어에서 우리가 만드는 것은 <b>상세페이지 본문(이미지 + HTML)뿐</b>입니다. 구매 버튼·옵션 선택·결제·대표 이미지 갤러리는 네이버 화면입니다.</p>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>원칙</th><th>네이버 (지금)</th><th>카페24·자사몰 (나중)</th></tr></thead>
+   <tbody>
+    <tr><td>하단 고정 구매 바, 엄지 영역 버튼(44px 이상)</td><td>네이버 화면 — 손댈 수 없음</td><td>쇼핑몰 스킨 작업</td></tr>
+    <tr><td>버튼형 옵션, 선택 요약 바</td><td>네이버 화면. <b>옵션 이름만</b> 우리가 정함 → "2개 (1개당 ○원)"처럼 짧게, 단위 가격은 코드가 계산</td><td>스킨 작업</td></tr>
+    <tr><td>첫 화면 배치</td><td>상품 상단은 네이버 화면. 우리 첫 화면은 <b>상세의 첫 1~2장</b> — 펼쳐보기 전에 보이는 높이 안에 헤드카피·핵심 장점</td><td>적용</td></tr>
+    <tr><td>한 줄 배치, 한 화면 한 메시지, 글꼴·주요 색 2개 이내</td><td><span class="ok">지금 적용</span> (템플릿 규칙)</td><td>적용</td></tr>
+    <tr><td>걱정 해소 사진(크기 비교 등)</td><td><span class="ok">지금 적용</span> — 새 섹션 블록 <code>size</code></td><td>적용</td></tr>
+    <tr><td>접는 메뉴(아코디언)</td><td>상세 HTML에 스크립트를 못 써서 어려움 — 스펙은 맨 아래 HTML 표로</td><td>적용</td></tr>
+    <tr><td>짧은 영상·GIF</td><td>GIF는 용량이 커 속도와 충돌 — 이번 범위 밖</td><td>검토</td></tr>
+    <tr><td>분할 업로드, 용량 줄이기</td><td><span class="ok">지금 적용</span> — 섹션별 JPEG(화질 약 80), 장당 0.5MB 이하, 페이지당 6~12장</td><td>적용</td></tr>
+    <tr><td>화면 밀림 방지(CLS 0.1 이하)</td><td>이미지 태그에 가로·세로 크기 지정 — 네이버가 남기는지 테스트 등록에서 확인</td><td>적용</td></tr>
+    <tr><td>결제 입력, 간편결제, 전면 팝업 자제</td><td>네이버페이가 처리</td><td>적용</td></tr>
+   </tbody>
+  </table></div>
+
+  <h3>외부 자료 수치 확인 (12/6)</h3>
+  <ul>
+   <li><span class="ok">맞음</span> 버튼 44×44px(애플 44pt, WCAG 강화 기준), LCP 2.5초·CLS 0.1(구글 기준), 가로 860px(스마트스토어 권장), 0.1초 빨라지면 전환 8%(딜로이트 2020 조사, 특정 사이트들 결과).</li>
+   <li>"엄지 영역이면 탭 속도 49% 빨라짐" — 원 연구(Hoober 2013)의 49%는 <b>한 손으로 쥐는 사용자 비율</b>입니다. 인용하지 않습니다.</li>
+   <li>"사이트 57%가 사이즈 드롭다운", "세로 15,000~20,000px 적정" — 출처 없음 또는 업계 관행입니다.</li>
+   <li>"815장", "35장(또는 68장)", "1530초" — 물결표가 빠져 숫자가 깨진 것입니다(원래 8~15장, 3~5장(6~8장), 15~30초). 이런 자료를 그대로 AI에게 주면 깨진 숫자를 믿습니다.</li>
+  </ul>
+ </div>
+</section>
+
+<section class="band" id="prompt-design">
+ <div class="wrap">
+  <h2>프롬프트는 일곱 층을 코드가 조립하고, 관리자는 위 다섯 층만 고칩니다</h2>
+  <p>프롬프트 하나에 모든 규칙을 쓰면 상품이 늘수록 길어지고 서로 부딪힙니다. 층을 나눠 두면 "브랜드 말투만", "건강식품 규칙만" 따로 고칠 수 있습니다. 출력 형식은 코드가 고정해, 관리자가 프롬프트를 고쳐도 화면이 깨지지 않습니다.</p>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>층</th><th>내용</th><th>누가 고치나</th></tr></thead>
+   <tbody>
+    <tr><td>1 공통 규칙</td><td>사실표 밖의 숫자·효능·수상 이력 금지, 금지 표현, 문장 길이, 모르면 비워 두기</td><td>관리자</td></tr>
+    <tr><td>2 출처별</td><td>코스트코: 정품·소분 안내 / 사입: 차별점·구성 제안, 공급사 사진 출처 / 브랜드: 브랜드 키트 우선</td><td>관리자</td></tr>
+    <tr><td>3 카테고리별</td><td>식품(표시·광고 규정), 건강기능식품(기능성 문구는 인정 범위만), 화장품(의약품 오인 표현 금지), 유아(KC 인증), 생활·주방</td><td>관리자</td></tr>
+    <tr><td>4 브랜드 키트</td><td>브랜드 이야기, 고정 톤·색, 꼭 넣을 문구·금지 문구, 대상 고객 (브랜드 상품만)</td><td>관리자</td></tr>
+    <tr><td>5 역할 지시</td><td>리서처·기획자·카피라이터·아트디렉터·브랜드 매니저·검수관 (빠른 제작은 '기획자 통합' 하나)</td><td>관리자</td></tr>
+    <tr><td>6 상품 입력</td><td>번호 붙은 사실표, 사진, 리서치 메모(에이전시), 앞 단계 결과</td><td>코드</td></tr>
+    <tr><td>7 출력 형식</td><td>JSON 스키마 + 좋은 예시 1개 (Gemini는 응답 스키마, Claude는 도구 입력으로 강제)</td><td>코드</td></tr>
+   </tbody>
+  </table></div>
+
+  <h3>쓰는 원칙</h3>
+  <ul>
+   <li><b>사실표에 번호를 붙입니다.</b> 카피의 숫자·주장 뒤에 <code>[F1]</code>처럼 근거 번호를 달게 하고, 코드가 번호와 숫자가 사실표와 맞는지 확인한 뒤 번호를 지웁니다. 번호 없는 숫자는 경고입니다.</li>
+   <li><b>모르면 비워 둡니다.</b> 사실표에 없는 내용이 필요한 섹션은 만들지 말고 <code>missing</code> 목록에 적게 합니다. 화면에서 "사용법 정보 없음 — 직접 입력"으로 보입니다.</li>
+   <li><b>금지만 나열하지 않고 이유와 대안을 씁니다.</b> 예: "'면역력 강화'는 질병 관련 표현이라 안 됩니다. 대신 원재료·용량 같은 사실을 쓰세요."</li>
+   <li><b>좋은 예시는 카테고리별 1개만</b> 넣습니다. 여러 개를 넣으면 예시 문구를 그대로 베끼는 경향이 있습니다.</li>
+   <li><b>톤 선택 기준표</b>(카테고리·가격대·대상 → 톤)를 프롬프트에 넣어, AI가 같은 상품에 매번 다른 톤을 고르지 않게 합니다. 브랜드 상품은 톤을 고르지 않고 브랜드 톤을 씁니다.</li>
+  </ul>
+
+  <h3>예시 — 상품 사실표 (코드가 만듦 · 값은 설명용 가상값)</h3>
+  <pre id="facts">F1 상품명: OO 땅콩버터 (출처: 상품 DB)
+F2 내용량: 1.36kg × 2개 (출처: 라벨 사진)
+F3 원재료: 볶은 땅콩 100% (출처: 라벨 사진)
+F4 보관: 직사광선을 피해 서늘한 곳 (출처: 라벨 사진)
+F5 판매 단위: 1개 소분 (출처: 등록 화면)
+F6 경쟁 상위 5개 가격대: 15,900~19,800원 (출처: 네이버 쇼핑 검색)
+F7 월 검색량 '땅콩버터': 약 4만 (출처: keyword_volume)</pre>
+  <button class="copy" data-t="facts">복사</button>
+
+  <h3>예시 — 기획자 (에이전시)</h3>
+  <pre id="p-planner">[역할] 너는 온라인 쇼핑몰 상세페이지 기획자다. 리서처 메모와 사실표로 기획안을 만든다.
+[출처 규칙] {출처별 층}
+[카테고리 규칙] {카테고리 층}
+[브랜드 키트] {브랜드 층 — 없으면 생략}
+[입력] 사실표: {사실표} / 리서치 메모: {리서치} / 사진: 첨부
+[할 일]
+1. 이 상품을 살 사람 한 문장으로 정하기
+2. 그 사람이 망설이는 이유 3개와, 사실표로 풀 수 있는 답 고르기
+3. 핵심 장점 3개 — 각각 근거 사실 번호를 단다
+4. 톤 선택 기준표로 톤 하나 고르기 (브랜드 상품이면 브랜드 톤)
+5. 섹션 순서 정하기 — 근거가 없는 섹션은 빼고 missing에 적는다
+[금지] 사실표에 없는 숫자·효능·수상 이력. 질병 예방·치료, 최상급 표현.
+[출력] 기획안 JSON 스키마만.</pre>
+  <button class="copy" data-t="p-planner">복사</button>
+
+  <h3>예시 — 검수관</h3>
+  <pre id="p-review">[역할] 너는 상세페이지 검수 담당이다. 만든 사람과 다른 시각으로 틀린 곳을 찾는다.
+[입력] 사실표: {사실표} / 기획안·카피: {결과물} / 카테고리 규칙: {카테고리 층}
+[확인할 것]
+1. 사실표와 다른 숫자, 근거 번호가 없거나 틀린 주장
+2. 질병 예방·치료, 의약품 오인, 최상급, 근거 없는 '무첨가·국내 최초'
+3. 사진과 다른 설명 (색·구성·개수)
+4. 브랜드 상품: 브랜드 키트의 금지 문구·말투 위반
+[출력] {"pass": true/false, "issues": [{"section": "...", "text": "...", "why": "...", "fix": "..."}]}
+고칠 것이 없으면 pass=true, issues=[]. 취향 문제는 적지 않는다.</pre>
+  <button class="copy" data-t="p-review">복사</button>
+
+  <h3>프롬프트를 바꿀 때는 시험 묶음으로 비교합니다</h3>
+  <ul>
+   <li>출처·카테고리별로 고른 <b>시험 상품 10개</b>를 두고, 프롬프트 버전을 바꾸면 이전 버전과 결과를 나란히 봅니다.</li>
+   <li>버전마다 <b>검수 불합격률</b>, <b>관리자가 고친 글자 수</b>, 페이지당 비용을 기록해 좋아졌는지 숫자로 판단합니다.</li>
+  </ul>
+ </div>
+</section>
+
+<section class="band soft" id="copy-rules">
+ <div class="wrap">
+  <h2>심리 원리는 쓰되, 근거가 있을 때만 씁니다</h2>
+  <p>외부 카피 모음과 상세페이지 프롬프트를 검증했습니다(12/6). 원리 설명은 대체로 맞지만 <b>예시 문구의 절반 가까이는 근거 없이 쓰면 위반 소지</b>가 있고, 계산 오류와 기능↔혜택 불일치도 있었습니다. AI에게 예시 문장을 주면 "100배", "98%" 같은 숫자까지 흉내 내므로, <b>예시 문구 대신 아래 '원리 + 허용 조건' 카드</b>를 카피라이터 프롬프트에 넣습니다.</p>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>원리</th><th>쓸 수 있는 조건</th><th>근거는 어디서</th><th>쓰지 않음</th></tr></thead>
+   <tbody>
+    <tr><td>손실 회피·긴급성</td><td>실제 마감일이 있는 혜택</td><td>사실표 [기간]</td><td>상시 할인에 "지금 안 사면 손해", 출처 없는 공포 수치("변기의 100배")</td></tr>
+    <tr><td>위험 역전(환불 보장)</td><td>실제로 운영하는 정책</td><td>실제 정책</td><td>법정 7일 청약철회를 특별 혜택처럼, 감당 못 할 "2배 환불"</td></tr>
+    <tr><td>닻내림(구체적 숫자)</td><td>시험 기관·대상 수·기간을 밝힐 수 있는 수치, 실제 판매가</td><td>사실표(시험성적서·사양서)</td><td>판 적 없는 정가 취소선, 출처 없는 만족도·재구매율·"완판"</td></tr>
+    <tr><td>분할 가격</td><td>코드가 계산, 총액을 같은 크기로 함께</td><td>코드</td><td>할부처럼 보이는 "월 ○원"만 크게</td></tr>
+    <tr><td>혜택 번역(기능→우위→혜택)</td><td>그 기능에서 실제로 나오는 혜택</td><td>사실표</td><td>기능과 무관한 혜택, 당연한 것을 장점처럼, 과장</td></tr>
+    <tr><td>비교</td><td>자사 라인업끼리</td><td>사실표</td><td>근거 없는 타사 비교·비방</td></tr>
+    <tr><td>사회적 증거(판매량·옵션 비율)</td><td>실제 데이터</td><td>주문수집 데이터(코드가 계산)</td><td>지어낸 %, 추정한 "가장 많이 선택"</td></tr>
+    <tr><td>리뷰</td><td>관리자가 붙여 넣은 실제 원문에서 고르기만</td><td>실제 리뷰</td><td>AI가 만든 후기, 효능으로 읽히는 체험기(특히 건강기능식품) — 면책 문구를 붙여도 안 됨</td></tr>
+    <tr><td>반품 안내</td><td>실제 정책 그대로</td><td>실제 정책</td><td>"개봉 시 반품 불가"처럼 청약철회를 막는 문구</td></tr>
+    <tr><td>가격 표시</td><td>처음 보이는 가격 옆에 배송비 포함 총액</td><td>코드</td><td>배송비를 뒤에서야 알리는 순차공개 가격책정</td></tr>
+    <tr><td>상호성·사은품</td><td>실제 증정과 실제 마감일</td><td>실제 정책</td><td>매일 "오늘만"</td></tr>
+    <tr><td>자기 동일시</td><td>"이런 분께 추천", "아이 있는 집은 옵션 2" — 항상 가능</td><td>—</td><td>—</td></tr>
+    <tr><td>상품명</td><td>네이버 상품명 규칙대로</td><td>—</td><td>홍보 문구("○○족 모여라!") — 헤드카피로 옮김</td></tr>
+   </tbody>
+  </table></div>
+
+  <h3>예시에서 찾은 오류 — 검수관이 잡아야 할 유형</h3>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>예시</th><th>문제</th></tr></thead>
+   <tbody>
+    <tr><td>"173,200원 → 1개월에 28,880원 × 6"</td><td>계산 틀림: 28,880 × 6 = 173,280원. 분할 가격은 코드가 계산합니다</td></tr>
+    <tr><td>"BPA-free 스테인리스 → 24시간 보냉"</td><td>보냉은 진공 단열에서 나옴(기능↔혜택 불일치). 스테인리스는 원래 BPA가 없어 당연한 것을 장점처럼 쓴 것</td></tr>
+    <tr><td>"흡입력 200W → 롤러 엉킴 끝"</td><td>엉킴은 브러시 구조 문제(기능↔혜택 불일치)</td></tr>
+    <tr><td>"10,000mm 방수 → 폭풍우에도 보송"</td><td>과장</td></tr>
+   </tbody>
+  </table></div>
+  <p style="margin-top:10px"><b>검수 목록에 더하는 네 가지</b>: ① 기능과 혜택이 실제로 이어지는가 ② 당연한 것을 특별한 장점처럼 쓰지 않았는가 ③ 상시 혜택을 한정처럼 쓰지 않았는가 ④ 분할 가격 옆에 총액이 같은 크기로 있고 계산이 맞는가(코드 검사).</p>
+
+  <h3>외부 상세페이지 프롬프트를 보완했습니다</h3>
+  <p>원래 프롬프트는 흐름(공감→해결→증명→행동), 구매 상황(CEP) 중심, 반품 감소, 다크패턴 배제가 좋았습니다. 고친 점:</p>
+  <ul>
+   <li><b>"지어내지 마라"를 맨 위 규칙으로.</b> 단위 가격·증정품 가치·구매 건수를 "도출"하라고만 하면 AI는 값을 만들어 채웁니다. 없으면 <code>[확인 필요]</code>로 남깁니다.</li>
+   <li><b>리뷰는 실제 원문에서 고르기만.</b> 예시 후기를 만들게 하거나 "4.2~4.7점대 신뢰 구축"처럼 평점을 연출하게 하지 않습니다.</li>
+   <li><b>닻내림·디코이에 경계.</b> 실제 판매가와 실제 구성만 쓰고, 가격은 바꾸지 않습니다.</li>
+   <li><b>"상위 1%", "측좌핵·섬엽" 같은 수식 제거</b> — 결과는 안 좋아지고 전문용어만 늘어납니다. 행동 지시로 바꿉니다.</li>
+   <li><b>판매처 제약을 입력으로.</b> 스마트스토어는 상세에 이미지·HTML만 — 고정 구매 버튼·옵션 카드·영상 지시는 빼고 사진 연출 지시로.</li>
+   <li><b>신뢰 배지는 실제 정책 안에서만.</b> "30일 환불보장·오늘 출발" 예시를 AI가 그대로 가져다 씁니다.</li>
+   <li><b>자기 검수표 대신 위반 소지 목록.</b> 같은 AI의 자기 검수는 거의 다 "적합"이라 검수관과 코드가 따로 봅니다. 다크패턴 기준은 공정위 「다크패턴 방지를 위한 온라인 인터페이스 운영 가이드라인」(2026.10.6, 4개 범주 13개 유형 — 법 명시 6개 + 기존 법 7개)이지만, "13개 유형"이라고만 쓰면 AI가 목록을 지어내므로 유형 목록을 직접 붙입니다.</li>
+   <li><b>출력은 섹션 JSON과 글자 수 상한</b> — 기획안 편집 화면에 바로 들어갑니다.</li>
+  </ul>
+  <h3>두 번째 외부 자료(근거·마스터·미니 프롬프트) 확인 — 12/6</h3>
+  <ul>
+   <li><span class="ok">맞음</span> 개정 전자상거래법(2025.2.14 시행) 6개 유형: 숨은 갱신·순차공개 가격책정·잘못된 계층구조·특정옵션 사전선택·취소·탈퇴 방해·반복 간섭. 공정위 가이드라인(2026.10.6) 4개 범주(편취·오도·방해·압박) 13개 유형 — 단, 가이드라인 자체는 법적 구속력이 없고 위반 판단은 전자상거래법 기준. 가이드라인의 <b>첫 가격 화면 총액 표시</b>를 규칙 7로 넣었습니다.</li>
+   <li><span class="ok">맞음</span> 측좌핵·섬엽·내측 전두엽 연구(Knutson 외 2007) — 실재하지만 프롬프트에 뇌 부위 이름을 넣는다고 결과가 좋아지지는 않습니다.</li>
+   <li>"3~7초 이탈", "60%가 첫 화면에서 결정" — 출처 없음. "추가 비용 이탈 40% 방지" — 원래는 장바구니 이탈 사유 중 '추가 비용'이 약 절반이라는 조사(Baymard)로, 막는 효과 수치가 아닙니다. "7090%", "1,0003,000px" — 물결표 빠짐.</li>
+   <li><b>마스터 프롬프트에서 가져온 것</b>: 청약철회 방해 문구 검사(규칙 8), 헤드카피 15자·여러 안, 실물 크기 비교 컷. <b>가져오지 않은 것</b>: 별점·리뷰 수·도착 예정일·증정품 가치 생성(지어냄), "4.2~4.7점대 리뷰 전략", 면책 문구로 체험기 허용, 스마트스토어에서 못 쓰는 고정 버튼·옵션 카드·접는 FAQ, 자기 검수표.</li>
+   <li><b>미니 프롬프트</b>: ① 기존 상세페이지 진단·리뉴얼은 지어낼 위험이 낮아 개발 계획 G단계로 넣었습니다. ② 첫 화면 카피 집중 생성은 헤드카피 여러 안만 기획안 화면의 "다른 안 보기"로 씁니다.</li>
+  </ul>
+  <h3>보완한 프롬프트 전문</h3>
+  <pre id="p-full">[역할] 온라인 쇼핑몰 상세페이지 기획자 겸 카피라이터. 목표는 구매전환과 반품 감소를 함께 잡는 것.
+
+[절대 규칙 — 다른 모든 지시보다 우선]
+1. [사실표]·[실제 정책]·[실제 리뷰]에 없는 숫자, 인증, 임상, 판매량, 순위, 할인 기준가, 구매 건수를 만들지 않는다.
+   필요한데 없으면 [확인 필요: 무엇]으로 남긴다.
+2. 숫자·주장 뒤에 근거 번호를 단다. 예: "1.36kg 대용량[F2]"
+3. 리뷰 문장을 지어내지 않는다. [실제 리뷰]에서 고르기만 한다. 없으면 리뷰 섹션을 뺀다.
+4. 실제로 판 적 없는 가격을 비교 기준으로 쓰지 않는다. 옵션·가격은 입력된 것만 쓴다.
+5. 다크패턴 금지: 가짜 타이머, 허위 재고·구매 알림, 상시 혜택을 한정처럼, 숨은 비용, 선택 유도용 사전 체크.
+6. 기능에서 실제로 나오는 혜택만 쓴다. 당연한 것을 특별한 장점처럼 쓰지 않는다.
+7. 가격을 처음 보여 주는 곳에는 배송비 등 필수 비용을 포함한 총액을 함께 쓴다.
+8. 청약철회를 막는 문구("개봉 시 반품 불가" 등)를 쓰지 않는다. 반품 안내는 [실제 정책] 그대로.
+9. 효능으로 읽히는 체험기를 쓰지 않는다. "개인차가 있을 수 있습니다"를 붙여도 허용되지 않는다.
+10. 카테고리 규칙: {카테고리별 금지 표현}
+   최상급(최고·1위·100%)은 [사실표]에 실증이 있을 때만.
+
+[입력]
+- 제품·카테고리:
+- 대상 고객과 구매 상황(CEP):
+- 유입 광고 문구(있으면):
+- 판매처와 제약: 예) 네이버 스마트스토어 — 상세는 이미지+HTML만, 구매 버튼·옵션 UI는 플랫폼 기본
+- [사실표] F1~Fn (항목: 값 (출처))
+- [실제 정책] 배송비·출고 시점·반품 조건
+- [가격·옵션] 실제 판매 구성과 가격
+- [실제 리뷰] 원문 (없으면 "없음")
+- [고객 불안·반품 사유]
+
+[할 일]
+1. 첫 화면: 광고 문구와 이어지는 헤드카피 3안(공감형·근거형·상황형)·서브카피, 신뢰 배지 3개(실제 정책 안에서만)
+   근거형은 [사실표]에 숫자가 있을 때만 만든다. 없으면 그 안을 비운다.
+2. 흐름: 공감 → 해결(기능→우위→고객 변화) → 증명 → 행동. 섹션마다 이미지 위 문구와 사진 연출 지시
+3. 오퍼 표현: 총액 옆 단위 가격(계산식 표시), 옵션별 추천 이유. 가격은 바꾸지 않는다
+4. 불안 해소 문구: 옵션·가격·배송비 지점마다 1개, 스펙표 항목, 배송비 포함 총액 안내
+5. 실제 리뷰가 있으면 의심 해소형 리뷰를 고르고 배치 위치를 제안
+
+[출력] 아래 JSON만. 글자 수를 넘기지 않는다.
+{"headline":"≤15자","headline_alts":["≤15자","≤15자"],"subcopy":"≤30자","badges":["≤8자","≤8자","≤8자"],
+ "sections":[{"type":"empathy|solution|proof|size|offer|faq|spec|notice",
+   "title":"≤20자","body":"≤80자","overlay":"≤12자","visual":"사진 연출 지시","facts":["F2"]}],
+ "unit_price":{"formula":"...","text":"..."},
+ "micro_copy":[{"where":"옵션|가격|배송비","text":"..."}],
+ "missing":["확인 필요 항목"],
+ "risk_notes":["위반 소지가 있어 직접 확인이 필요한 문구와 이유"]}</pre>
+  <button class="copy" data-t="p-full">복사</button>
+  <p style="margin-top:12px">에이전시 모드에서는 이 프롬프트를 역할별로 나눠 씁니다: 첫 화면·흐름 → 기획자·카피라이터, 사진 연출 → 아트디렉터, 가격·구성 → 관리자가 정하고 단위 가격은 코드, 스펙표·총액 안내 → 코드, 검수 → 검수관과 규칙 검사.</p>
+ </div>
+</section>
+
+<section class="band" id="prompts">
+ <div class="wrap">
+  <h2>프롬프트는 관리자가 층별로 고치고 버전을 남깁니다</h2>
+  <ul>
+   <li><b>세트</b>: 공통 + 출처별(코스트코·사입·브랜드) + 카테고리별(식품·생활·뷰티·건강식품·유아·주방) + 브랜드 키트 + 역할별. 카테고리는 네이버 카테고리 이름으로 자동 선택합니다.</li>
+   <li><b>칸</b>: 역할·규칙, 섹션 구성 지침, 연출사진 지침, 톤 선택 기준, 금지어</li>
+   <li><b>변수</b>: <code>{상품명}</code> <code>{카테고리}</code> <code>{표시사항}</code> <code>{용량}</code> <code>{판매단위}</code></li>
+   <li><b>버전</b>: 저장할 때마다 올라가고 이전 버전으로 되돌릴 수 있습니다. 등록 기록에 어느 버전으로 만들었는지 남깁니다.</li>
+   <li><b>시험 생성</b>: 최근 등록한 상품 하나로 결과를 미리 보고 저장합니다.</li>
+  </ul>
+  <h3>예시 — 식품 · 기획안</h3>
+  <pre id="prompt">역할: 네이버 스마트스토어 식품 상세페이지 기획자.
+입력: 상품명 {상품명} / 카테고리 {카테고리} / 표시사항 {표시사항} / 판매 단위 {판매단위}
+사진: 첨부한 제품 사진을 보고 실제로 보이는 특징만 쓴다.
+규칙:
+- 사진·표시사항에 없는 효능·수치·수상 이력을 지어내지 않는다.
+- 질병 예방·치료 표현, 최상급 표현(최고, 1위, 100%) 금지.
+- 문장은 짧게, 모바일 한 화면에 한 메시지.
+- tone은 [fresh_food, warm_food, premium, clean_living, family, beauty] 중 하나.
+출력: 기획안 JSON만.</pre>
+  <button class="copy" data-t="prompt">복사</button>
+ </div>
+</section>
+
+<section class="band soft" id="screens">
+ <div class="wrap">
+  <h2>화면은 기획안 → 디자인 → 관리 세 장입니다</h2>
+  <div class="two">
+   <div class="screen">
+    <h4>③ 상세페이지 기획안</h4>
+    <div class="row">톤 <em>🍞 따뜻한 간편식 ▼ · 대표색 ●</em></div>
+    <div class="row">타깃 <em>1~2인 가구, 바쁜 아침</em></div>
+    <div class="row">헤드카피 <em>편집 칸 · 다른 안 2개 ▼</em></div>
+    <div class="row">☰ 히어로 <em>사진 1 · ✕</em></div>
+    <div class="row">☰ 이런 분께 <em>항목 3개 ✏️ ✕</em></div>
+    <div class="row">☰ 핵심 특징 <em>3개 ✏️ ✕</em></div>
+    <div class="row">☰ 연출사진 <em>"아침 식탁" ✏️ ✕</em></div>
+    <div class="row">☰ 이렇게 드세요 <em>단계 3개 ✏️ ✕</em></div>
+    <div class="warn">⚠️ 금지어: "면역력" (특징 2) → 고치기</div>
+    <div class="btns"><span>건너뛰기</span><span class="p">🎨 디자인 보기 →</span></div>
+   </div>
+   <div class="screen">
+    <h4>④ 디자인 미리보기</h4>
+    <p style="font-size:14px">860px 디자인을 화면 폭에 맞춰 보여 줍니다. 섹션을 누르면 그 자리에서 글을 고칩니다.</p>
+    <div class="row">톤 바꾸기 <em>fresh · warm · premium …</em></div>
+    <div class="row">연출사진 <em>🔄 다시 · 🗑 빼기</em></div>
+    <div class="row">이미지 만들기 <em>섹션별 860×1,500px 이하</em></div>
+    <div class="btns"><span>← 기획안</span><span class="p">✅ 이 디자인으로 등록</span></div>
+   </div>
+   <div class="screen">
+    <h4>관리 · /m/admin/detail-prompts</h4>
+    <div class="row">카테고리 <em>식품 ▼</em></div>
+    <div class="row">버전 <em>v7 (12/05 admin) · 이전 버전 ▼</em></div>
+    <div class="row">역할·규칙 · 섹션 지침 · 연출사진 지침 <em>긴 입력칸</em></div>
+    <div class="row">금지어 <em>면역력, 치료, 최고, 1위, 100% …</em></div>
+    <div class="btns"><span>🧪 최근 상품으로 시험</span><span class="p">💾 저장 (v8)</span></div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="structure">
+ <div class="wrap">
+  <h2>서버 코드 두 개와 /m 화면만 늘어납니다</h2>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>구분</th><th>위치</th><th>하는 일</th></tr></thead>
+   <tbody>
+    <tr><td>서버 로직</td><td><code>detail_design.py</code> (신규)</td><td>프롬프트 층 조립, 사실표 만들기, 기획안 생성, 금지어·숫자 검사, 연출사진 생성</td></tr>
+    <tr><td>에이전시</td><td><code>detail_agency.py</code> (신규)</td><td>역할별 AI 호출 순서·되돌림·실패 시 빠른 제작 대체 (<code>trend_council.py</code> 방식)</td></tr>
+    <tr><td>API</td><td><code>api/detail_design.py</code> (신규)</td><td>기획안·연출사진(백그라운드 작업), 이미지 업로드, 프롬프트 관리(관리자만)</td></tr>
+    <tr><td>화면</td><td><code>/m/naver-register</code></td><td>③ 기획안 · ④ 디자인 단계 추가</td></tr>
+    <tr><td>관리 화면</td><td><code>/m/admin/detail-prompts</code> (신규)</td><td>프롬프트·금지어·버전 관리, 시험 생성</td></tr>
+    <tr><td>디자인 블록</td><td><code>mobile/src/components/detail/*</code></td><td>섹션 블록, 톤별 테마(색·글꼴)</td></tr>
+    <tr><td>이미지 만들기</td><td>휴대폰 브라우저 (html-to-image)</td><td>섹션별 860px로 찍어 JPEG로 바꿔 한 장씩 업로드</td></tr>
+    <tr><td>등록</td><td><code>photo_register_service.register</code></td><td>디자인 이미지 주소가 오면 상세 HTML만 새 모양으로 조립</td></tr>
+    <tr><td>저장</td><td>auth.db</td><td><code>app_settings</code>: 프롬프트·금지어·버전 / 새 표 <code>detail_design_log</code>: 기획안·톤·프롬프트 버전·방식·단계별 결과(회의록)</td></tr>
+    <tr><td>상품·브랜드</td><td>auth.db 새 표</td><td><code>detail_products</code>: 출처(코스트코·사입·브랜드)·사실표·브랜드 연결 / <code>brands</code>: 브랜드 키트. 코스트코 상품은 기존 상품 DB를 가리킵니다</td></tr>
+    <tr><td>채널</td><td>조립 함수</td><td>네이버 먼저. 카페24 등은 같은 결과물에 조립 방식만 추가</td></tr>
+    <tr><td>글꼴</td><td>Pretendard (무료 공개 라이선스)</td><td>/m에 직접 두어 이미지에 같은 글꼴로 찍히게</td></tr>
+   </tbody>
+  </table></div>
+ </div>
+</section>
+
+<section class="band soft" id="perf">
+ <div class="wrap">
+  <h2>PC 화면은 느려지지 않고, 등록만 10~20초 길어집니다</h2>
+  <p>코드와 배포 설정으로 확인한 결과입니다(2026-12-05). 운영 서버의 실제 여유 메모리는 아직 확인하지 않았습니다.</p>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>작업</th><th>실행 위치</th><th>서버 부담</th><th>판단</th></tr></thead>
+   <tbody>
+    <tr><td>기획안 생성</td><td>외부 AI, 백그라운드</td><td>응답 대기뿐</td><td><span class="ok">문제없음</span></td></tr>
+    <tr><td>디자인 → 이미지</td><td>휴대폰 브라우저</td><td>없음 (서버 크롬 200~300MB 방식은 안 씀)</td><td><span class="ok">문제없음</span></td></tr>
+    <tr><td>이미지 업로드</td><td>API → 네이버</td><td>장당 JPEG 0.3~0.5MB, 한 장씩</td><td><span class="ok">문제없음</span></td></tr>
+    <tr><td>연출사진</td><td>외부 AI</td><td>10~30초 대기, 1~3MB 잠깐 보관</td><td><span class="ok">문제없음</span></td></tr>
+    <tr><td>저장</td><td>SQLite</td><td>몇 줄</td><td><span class="ok">문제없음</span></td></tr>
+    <tr><td>배포 빌드</td><td>서버</td><td>라이브러리 약 30KB 추가</td><td><span class="ok">문제없음</span></td></tr>
+   </tbody>
+  </table></div>
+  <h3>설계에 반영한 주의점</h3>
+  <ul>
+   <li><b>Streamlit</b>(costco-app)은 코드·프로세스가 따로라 영향이 없습니다. 새 API는 FastAPI(costco-api), 화면은 Next.js(costco-mobile)에 붙습니다.</li>
+   <li><b>FastAPI 프로세스 1개</b>: 일반 API는 스레드 풀, 오래 걸리는 일은 백그라운드 스레드라 다른 /m 화면이 멈추지 않습니다.</li>
+   <li><b>아이폰 사파리 캔버스 한도</b>: 페이지 전체가 아니라 섹션별로 장당 860×1,500px 이하로 찍습니다.</li>
+   <li><b>AI 사용량 집계</b>: 이미지 생성은 단가가 달라 항목을 추가합니다. 장당 비용은 시험 호출 때 확인합니다.</li>
+   <li><b>서버 메모리</b>: <code>free -m</code>의 available이 300MB 이상이면 충분합니다.</li>
+  </ul>
+ </div>
+</section>
+
+<section class="band" id="canvas">
+ <div class="wrap">
+  <h2>네이버 서버에 있는 사진은 디자인 이미지에 넣을 수 없습니다</h2>
+  <p>디자인을 이미지로 만들 때 브라우저는 화면을 <b>캔버스(그림판)</b>에 옮겨 그린 뒤 파일로 뽑습니다. 브라우저 보안 규칙상 <b>다른 사이트에서 불러온 이미지를 그린 캔버스는 '오염됨'으로 표시되어 파일로 뽑는 것이 막힙니다.</b> 그 사이트가 허락 표시(CORS 허용 헤더)를 보낼 때만 예외입니다. 남의 사이트 그림을 몰래 빼 가지 못하게 하는 장치입니다.</p>
+  <div class="cors">
+   <div class="bad"><b>❌ 막히는 경우</b>/m은 <code>cocobiz.shop</code>, 네이버에 올린 사진은 네이버 이미지 서버 주소에 있습니다. 그 사진을 디자인에 넣으면 화면에는 보여도 "이미지로 저장"에서 실패할 수 있습니다.</div>
+   <div class="good"><b>✅ 이렇게 피합니다</b>제품 사진은 <b>휴대폰에서 고른 원본 파일</b>, 연출사진은 서버가 넘긴 <b>이미지 데이터 자체</b>를 씁니다. 이미 네이버에 있는 상단·하단 공통 이미지는 캡처하지 않고 HTML에 따로 붙입니다.</div>
+  </div>
+ </div>
+</section>
+
+<section class="band soft" id="plan">
+ <div class="wrap">
+  <h2>사전 확인 세 가지를 먼저 하고 A→G 순서로 만듭니다</h2>
+  <div class="steps">
+   <div class="step first"><div class="n">0</div><div><b>사전 확인</b> — ① 네이버 상세 HTML 테스트 등록(이미지 여러 장 + 텍스트가 깨지지 않는지, 이미지 사이 틈, 펼쳐보기 전에 보이는 높이, 이미지 크기 지정이 남는지, 확인 뒤 삭제 · <b>실제 등록이라 승인 필요</b>) ② Gemini 이미지 생성 시험 호출(<b>12/6 완료</b> — 2.5-flash-image 1장 7.2초·약 55원) ③ 서버 메모리 확인 → 방식 확정</div></div>
+   <div class="step"><div class="n">A</div><div><b>프롬프트 관리 화면, 기획안 생성·편집, 금지어 검사</b> — 문구·구성 품질 향상</div></div>
+   <div class="step"><div class="n">B</div><div><b>톤별 템플릿 6종, 미리보기, 860px 이미지 만들기·업로드, 등록 연결</b> — 디자인 상세페이지로 등록</div></div>
+   <div class="step"><div class="n">C</div><div><b>연출사진 생성·다시 만들기·빼기</b> — 연출 이미지 삽입</div></div>
+   <div class="step"><div class="n">D</div><div><b>에이전시 모드 4단계</b>(자료 수집 → 기획 → 제작 → 검수 → 규칙 검사), 회의록 저장, 빠른 제작과 품질 비교 — 사입 상품부터</div></div>
+   <div class="step"><div class="n">E</div><div><b>브랜드 키트·브랜드 매니저, 사입·브랜드 상품 입력 화면</b>(사양서·인증서·기획서), 카페24 등 다른 채널 조립</div></div>
+   <div class="step"><div class="n">F</div><div><b>PC 등록에서 같은 기획안·디자인 쓰기, 상세페이지 버전별 판매 성과</b> — 성과를 다음 기획자에게 참고로 전달</div></div>
+   <div class="step"><div class="n">G</div><div><b>기존 상세페이지 진단·리뉴얼</b> — 이미 네이버에 등록된 상품의 상세 내용을 불러와 첫 화면 문제·스펙만 나열한 문장·위반 소지 표현을 짚고 리뉴얼 기획안을 만듭니다(새 사실 추가 금지). 있는 내용을 고치는 일이라 위험이 낮고 효과가 빨라, B가 끝나면 D보다 먼저 할 수도 있습니다</div></div>
+  </div>
+  <p style="margin-top:12px">A를 만들 때부터 상품 출처·브랜드 칸과 프롬프트 층 구조를 넣어 둡니다. 코스트코만 쓰는 동안에도 비어 있을 뿐이고, 나중에 사입·브랜드를 켤 때 표를 다시 만들 필요가 없습니다.</p>
+ </div>
+</section>
+
+<section class="band" id="open">
+ <div class="wrap">
+  <h2>정해야 할 것</h2>
+  <ul>
+   <li>0단계 확인 세 가지의 결과</li>
+   <li>금지어 초기 목록 확정 (관리자)</li>
+   <li>공통 상단·하단 이미지를 디자인 이미지와 함께 쓸지, 톤별로 따로 둘지</li>
+   <li>첫 자체 브랜드의 브랜드 키트(이름·색·글꼴·로고·말투)와 출시 시점</li>
+   <li>사입 공급처와 받을 수 있는 자료(사양서·인증서·사진 사용 허락)</li>
+   <li>연출사진 모델: 2.5-flash-image(55원) 그대로, 또는 브랜드 상품만 고품질 모델</li>
+   <li>네이버 다음 채널(카페24·자사몰 등)과 순서</li>
+  </ul>
+  <footer>원본: <code>docs/상세페이지_디자인_기획안.md</code> · 함께 보는 문서: 설계문서 · UI문서</footer>
+ </div>
+</section>
+
+<script>
+{
+ const tones=[
+  {k:'fresh_food',n:'신선·음료',g:'과일·신선·음료',d:'밝은 흰 바탕, 초록·주황 포인트',bg:'#ffffff',c:['#2e9e4f','#f28c28','#e9f6ec']},
+  {k:'warm_food',n:'따뜻한 간편식',g:'간편식·빵·간식',d:'크림색 바탕, 따뜻한 갈색',bg:'#f6ecd9',c:['#8a5a2b','#d99a52','#fffaf2']},
+  {k:'premium',n:'프리미엄',g:'견과·와인·고급 식품·선물',d:'짙은 남색·검정 바탕, 금색',bg:'#141b2d',c:['#c9a45c','#f1e3c0','#2a3550']},
+  {k:'clean_living',n:'깨끗한 생활',g:'세제·주방·생활용품',d:'흰색·하늘색, 아이콘 중심',bg:'#eef7fd',c:['#4aa3df','#1d4f73','#ffffff']},
+  {k:'family',n:'가족·키즈',g:'유아·키즈·대용량',d:'파스텔, 둥근 모양',bg:'#fff1f4',c:['#ffb3c6','#bde0fe','#ffe8a3']},
+  {k:'beauty',n:'뷰티',g:'화장품·위생',d:'연분홍·베이지, 넓은 여백',bg:'#f7e1e3',c:['#c98b8f','#d8c3a5','#ffffff']}
+ ];
+ const el=document.getElementById('toneList');
+ el.innerHTML=tones.map(t=>`<div class="tone"><div class="sw" style="background:${t.bg}">${t.c.map(x=>`<i style="background:${x}"></i>`).join('')}</div><div><code>${t.k}</code> ${t.n}<br><span style="color:var(--mute)">${t.g}</span><br>${t.d}</div></div>`).join('');
+ for(const b of document.querySelectorAll('.copy')){
+  b.addEventListener('click',async()=>{
+   const t=document.getElementById(b.dataset.t).textContent;
+   try{await navigator.clipboard.writeText(t);b.textContent='복사됨';}catch(e){b.textContent='복사 안 됨 — 직접 선택하세요';}
+   setTimeout(()=>{b.textContent='복사';},1800);
+  });
+ }
+}
+</script>
+</body>
+</html>
