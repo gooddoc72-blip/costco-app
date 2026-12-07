@@ -186,6 +186,30 @@ def package(req: PackageReq, user: dict = Depends(require_login)):
     return _start(user, 'package', fn)
 
 
+class SectionReadReq(BaseModel):
+    image: dict                        # 섹션에 붙인 사진(포장의 조리법·주의사항 면 등)
+    name: str = ""
+    type: str = "howto"
+
+
+@router.post("/section-read")
+def section_read(req: SectionReadReq, user: dict = Depends(require_login)):
+    """📷 사진 → 이 섹션 글(제목·본문·항목·연출 지시) + 사실표 행. 비전 AI 1회 — 백그라운드 작업."""
+    from api.naver_reg import _start, _bytes, Img
+    b, mt = _bytes(Img(**req.image))
+    u = user["username"]
+
+    def fn(log):
+        import ai_service
+        ai_service.set_current_user(u)
+        log('사진에서 글 읽는 중… (AI)')
+        try:
+            return dd.read_section(u, b, mt, req.name, req.type)
+        except ValueError as e:
+            raise RuntimeError(str(e))
+    return _start(user, 'section', fn)
+
+
 class UploadReq(BaseModel):
     image: dict                        # {name, content_b64} — 화면이 그린 860px 디자인 이미지 1장
 

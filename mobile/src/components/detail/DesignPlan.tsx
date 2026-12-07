@@ -188,10 +188,48 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     setVisBusy(i); setErr('');
     try {
       const r = await ddesign.visual({ name: input.name, type: s.type, title: s.title,
-        body: [s.body, ...s.items].filter(x => x && x.trim()).join('\n'), tone: plan.tone, ref: s.ref != null });
+        body: [s.body, ...s.items].filter(x => x && x.trim()).join('\n'), tone: plan.tone, ref: s.ref != null || !!s.refData });
       setSec(i, { visual: r.visual });
     } catch (e) { setErr('연출 지시: ' + (e as Error).message); }
     finally { setVisBusy(null); }
+  }
+
+  /** 섹션의 참고 사진(붙인 사진 우선, 아니면 고른 제품 사진) → base64 */
+  async function refImg(s: Section): Promise<{ name: string; content_b64: string } | null> {
+    if (s.refData) return { name: 'ref.jpg', content_b64: s.refData.split(',')[1] || '' };
+    const f = s.ref != null ? input.photos[s.ref] : undefined;
+    return f ? { name: 'ref.jpg', content_b64: await shrinkJpegB64(f, 1280) } : null;
+  }
+
+  async function attachRef(i: number, f: File | undefined) {
+    if (!f) return;
+    try { setSec(i, { refData: 'data:image/jpeg;base64,' + await shrinkJpegB64(f, 1280), ref: undefined }); }
+    catch (e) { setErr('사진: ' + (e as Error).message); }
+  }
+
+  /** 📖 참고 사진에서 이 섹션 글 채우기 — 사진에서 읽은 사실은 사실표(📦 포장 사실)에도 더한다 */
+  async function readSection(i: number) {
+    const s = plan?.sections[i];
+    if (!plan || !s) return;
+    const say = (m: string) => setSceneBusy(b => ({ ...b, [i]: m }));
+    say('사진 올리는 중…'); setErr('');
+    try {
+      const img = await refImg(s);
+      if (!img) throw new Error('먼저 사진을 붙이거나 고르세요');
+      const { job } = await ddesign.sectionRead(img, input.name, s.type);
+      const r = await waitJob<{ title: string; body: string; items: string[]; visual: string; facts: { k: string; v: string; src: string }[] }>(job, say);
+      const cur = plan.sections[i];
+      if ((cur.title || cur.body || cur.items.some(x => x.trim()))
+          && !confirm('이 섹션에 쓴 글을 사진에서 읽은 글로 바꿀까요?')) return;
+      setSec(i, { title: r.title || cur.title, body: r.body, items: r.items, visual: r.visual || cur.visual });
+      if (r.facts.length) {
+        setPkgFacts(xs => [...xs, ...r.facts.filter(f => !xs.some(x => x.v === f.v))]);
+        // 이번 기획안의 사실표에도 더한다 — 다시 검사할 때 '450ml'·'3분' 같은 숫자가 근거 없는 숫자로 잡히지 않게
+        setRes(x => x && { ...x, facts: [...x.facts, ...r.facts.filter(f => !x.facts.some(o => o.v === f.v))
+          .map((f, j) => ({ id: `F${x.facts.length + j + 1}`, ...f }))] });
+      }
+    } catch (e) { setErr('사진 읽기: ' + (e as Error).message); }
+    finally { setSceneBusy(b => { const x = { ...b }; delete x[i]; return x; }); }
   }
 
   async function makeScene(i: number) {
@@ -200,11 +238,10 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     const say = (m: string) => setSceneBusy(b => ({ ...b, [i]: m }));
     say('사진 올리는 중…'); setErr('');
     try {
-      const refFile = s.ref != null ? input.photos[s.ref] : undefined;
       const { job } = await ddesign.scene({ name: 'p0.jpg', content_b64: await shrinkJpegB64(input.photo, 1024) },
         input.name, s.visual || s.title, plan.tone,
         [s.title, s.body, ...s.items].filter(x => x && x.trim()).join(' / '),
-        refFile ? { name: 'ref.jpg', content_b64: await shrinkJpegB64(refFile, 1024) } : null);
+        await refImg(s));
       const r = await waitJob<{ jpeg: string }>(job, say);
       setSec(i, { image: r.jpeg });
     } catch (e) { setErr('연출사진: ' + (e as Error).message); }
@@ -370,6 +407,25 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                   <input value={s.overlay} onChange={e => setSec(i, { overlay: e.target.value })} placeholder="이미지 위 문구" className={inp} />
                   <input value={s.visual} onChange={e => setSec(i, { visual: e.target.value })} placeholder="사진 연출 지시" className={inp} />
                 </div>
+                {s.type !== 'hero' && (
+                  <div className="flex gap-1 items-center">
+                    <label className="text-xs border border-gray-300 rounded px-2 py-1 cursor-pointer shrink-0">
+                      📷 사진 붙이기
+                      <input type="file" accept="image/*" className="hidden"
+                        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; attachRef(i, f); }} />
+                    </label>
+                    {(s.refData || s.ref != null) && (
+                      <button onClick={() => readSection(i)} disabled={!!sceneBusy[i] || disabled}
+                        className="flex-1 text-xs bg-emerald-600 text-white rounded py-1 disabled:opacity-40"
+                        title="사진(포장의 조리법·주의사항 면 등)에서 이 섹션 글을 읽어 채웁니다 · AI 1회">
+                        📖 사진에서 이 섹션 글 채우기
+                      </button>
+                    )}
+                    {s.refData && <button onClick={() => setSec(i, { refData: undefined })} className="text-xs text-gray-500 px-1">✕</button>}
+                  </div>
+                )}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {s.refData && <img src={s.refData} alt="붙인 사진" className="h-20 rounded border" />}
                 {SCENE_TYPES.includes(s.type) && (
                   <div className="space-y-1">
                     <div className="flex gap-1">

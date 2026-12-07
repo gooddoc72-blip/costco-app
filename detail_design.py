@@ -627,6 +627,47 @@ def read_package(username, images, log=None):
     return {'facts': out[:30], 'errors': errs}
 
 
+# ── 📷 사진으로 섹션 채우기 — 포장의 조리법·주의사항 면을 그 섹션 글로 옮긴다 ──
+SEC_READ_HINT = {
+    'howto': '조리·사용 방법. items = 단계마다 한 줄(사진의 순서·숫자 그대로: 물 양·시간·온도), body = 팁 한 줄(있을 때)',
+    'notice': '보관·취급 주의사항. items = 주의사항 한 줄씩(중요한 것 먼저, 최대 5개)',
+    'spec': '구성·용량·원재료 요약. items = "항목 — 내용" 한 줄씩',
+    'features': '포장에 강조된 특징. items = "특징 — 그래서 좋은 점" 한 줄씩(좋은 점도 사진에 있는 말로만)',
+}
+SEC_READ_SYS = """너는 상품 포장 사진에 인쇄된 내용을 상세페이지 한 섹션의 글로 옮겨 적는다.
+규칙: 사진에 인쇄된 내용만 쓴다. 효능·과장·새 숫자를 더하지 않는다. 숫자(물 양·시간·온도·개수)는 사진 그대로.
+문장은 짧고 부드러운 존댓말로 다듬되 뜻을 바꾸지 않는다. 글자가 안 보이면 쓰지 않는다.
+visual: 이 사진의 그림·순서를 실제 사진 장면으로 연출하는 지시(한국어 한두 문장, 100자 이내, 글자·로고 넣지 말 것).
+facts: 글에 쓴 사실(특히 숫자가 든 것)을 사실표에 더할 행으로.
+[출력 — 이 JSON만]
+{"title": "섹션 제목 (20자 이내)", "body": "본문 (120자 이내, 없으면 빈 문자열)",
+ "items": ["항목 (30자 이내)"], "visual": "연출 지시", "facts": [{"k": "조리법 1", "v": "냄비에 물 450ml를 넣고 끓인다"}]}"""
+
+
+def read_section(username, b, mt, name, stype):
+    """사진 1장 → 그 섹션 종류에 맞는 {title, body, items, visual, facts}. 비전 AI 1회."""
+    import ai_service
+    from photo_register_service import _keys
+    _s0, ak, gk = _keys(username)
+    if not (ak or gk):
+        raise ValueError('AI 키가 없습니다')
+    hint = SEC_READ_HINT.get(stype) or f"{SECTION_TYPES.get(stype, stype)}에 들어갈 내용"
+    user = (f"상품: {_clip(name, 80)}\n섹션 종류: {stype} — {hint}\n"
+            "사진에서 이 섹션에 해당하는 부분만 골라 옮겨라(다른 부분은 무시). JSON만.")
+    txt, err, _p = ai_service.ai_vision(SEC_READ_SYS, user, b, mt, gemini_key=gk, anthropic_key=ak,
+                                        max_tokens=1500, max_edge=1600, feature='detail')
+    r = ai_service._extract_json(txt, where='detail_section_read') if txt else None
+    if not isinstance(r, dict):
+        raise ValueError(f'사진을 읽지 못했습니다: {err or "AI 응답을 읽지 못함"}')
+    items = [_clip(x, 60) for x in (r.get('items') or []) if _s(x)][:8]
+    facts = [{'k': _clip(x.get('k'), 30) or '포장 문구', 'v': _clip(x.get('v'), 120), 'src': '섹션 사진'}
+             for x in (r.get('facts') or []) if isinstance(x, dict) and _s(x.get('v'))][:12]
+    if not (items or _s(r.get('body'))):
+        raise ValueError('사진에서 이 섹션에 쓸 내용을 찾지 못했습니다 — 해당 부분이 잘 보이게 다시 찍어 주세요')
+    return {'title': _clip(r.get('title'), 40), 'body': _clip(r.get('body'), 200), 'items': items,
+            'visual': _clip(r.get('visual'), 150), 'facts': facts}
+
+
 # ── 🎬 AI 영상 (Gemini Omni Flash) ────────────────────────────────
 VIDEO_DIR_NAME = 'detail_videos'
 VIDEO_KEEP_SEC = 24 * 3600          # 서버에는 하루만 둔다(디스크) — 받아 두세요
