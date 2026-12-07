@@ -10,6 +10,7 @@ export interface Fact { id: string; k: string; v: string; src: string }
 export interface Section {
   type: string; title: string; body: string; items: string[];
   overlay: string; visual: string; facts: string[];
+  image?: string;          // 🪄 AI 연출사진(data URL, lifestyle) — 화면에만 있고 검사·글로 보낼 때는 뺀다
 }
 export interface Plan {
   tone: string; target: string; headline: string; headline_alts: string[]; subcopy: string;
@@ -25,7 +26,7 @@ export interface DesignMeta {
   sources: Record<string, string>; categories: Record<string, string>; is_admin: boolean;
 }
 export interface PromptLayers {
-  role: string; common: string; tone_guide: string;
+  role: string; common: string; tone_guide: string; scene: string;
   source: Record<string, string>; category: Record<string, string>;
 }
 export interface PromptCfg { version: number; at: string; by: string; layers: PromptLayers; banned: string[] }
@@ -37,14 +38,19 @@ export interface PlanReq {
 }
 
 const B = '/api/nreg/design';
+/** 연출사진(수 MB)은 검사·글 만들기에 필요 없다 — 보낼 때 뺀다 */
+const lean = (p: Plan): Plan => ({ ...p, sections: p.sections.map(({ image: _i, ...s }) => s) });
 export const ddesign = {
   /** 🖼 디자인 이미지 1장(860px JPEG) → 네이버 이미지 주소. 등록 직전에 한 장씩. */
   upload: (jpeg_b64: string, i: number) =>
     call<{ url: string }>('POST', `${B}/upload`, { image: { name: `design${i}.jpg`, content_b64: jpeg_b64 } }),
   meta: () => call<DesignMeta>('GET', `${B}/meta`),
   plan: (r: PlanReq) => call<{ job: string }>('POST', `${B}/plan`, r),
-  check: (plan: Plan, facts: Fact[]) => call<{ checks: Check[] }>('POST', `${B}/check`, { plan, facts }),
-  text: (plan: Plan, facts: Fact[]) => call<{ text: string }>('POST', `${B}/text`, { plan, facts }),
+  check: (plan: Plan, facts: Fact[]) => call<{ checks: Check[] }>('POST', `${B}/check`, { plan: lean(plan), facts }),
+  text: (plan: Plan, facts: Fact[]) => call<{ text: string }>('POST', `${B}/text`, { plan: lean(plan), facts }),
+  /** 🪄 연출사진 1장(약 55원) — 작업 id */
+  scene: (image: Img, name: string, visual: string, tone: string) =>
+    call<{ job: string }>('POST', `${B}/scene`, { image, name, visual, tone }),
   prompts: () => call<{ cfg: PromptCfg; default: PromptCfg; history: { version: number; at: string; by: string }[] }>('GET', `${B}/prompts`),
   save: (layers: PromptLayers, banned: string[]) => call<{ cfg: PromptCfg }>('POST', `${B}/prompts`, { layers, banned }),
   rollback: (v: number) => call<{ cfg: PromptCfg }>('POST', `${B}/prompts/rollback/${v}`),

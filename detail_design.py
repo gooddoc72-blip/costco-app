@@ -90,6 +90,13 @@ DEFAULT_CFG = {
             'kitchen': ("- 재질·용량·사용 가능 열원(인덕션·식기세척기 등)은 사실표에 있을 때만."),
             'living': ("- 살균·항균·무독성·친환경 같은 표현은 사실표에 근거가 있을 때만."),
         },
+        'scene': (
+            "이 사진 속 상품을 그대로 넣은 실제 사용 장면 사진을 만든다.\n"
+            "- 상품의 포장 모양·색·글자·로고·개수는 사진과 똑같이 둔다. 글자를 새로 쓰거나 바꾸지 않는다.\n"
+            "- 상품이 장면의 주인공이고 또렷하게 보인다. 실제 크기에 맞게 둔다(크게 부풀리지 않는다).\n"
+            "- 사진 위에 글자·가격·배지·워터마크·다른 브랜드 로고를 넣지 않는다.\n"
+            "- 사람 얼굴은 크게 넣지 않는다(손·뒷모습 정도). 음식이면 먹음직스럽고 깨끗하게.\n"
+            "- 자연광, 밝고 깨끗한 실사 사진. 그림·3D 렌더 느낌 금지."),
         'tone_guide': (
             "- 신선식품·과일·음료 → fresh_food / 간편식·빵·간식 → warm_food\n"
             "- 견과·와인·고급 식품·선물 → premium / 세제·주방·생활용품 → clean_living\n"
@@ -362,6 +369,53 @@ def _log(username, source, cat_key, version, provider, name, plan, checks):
         return cur.lastrowid
     finally:
         conn.close()
+
+
+# ── 연출사진 (C단계) ─────────────────────────────────────────────
+TONE_MOOD = {
+    'fresh_food': '밝고 산뜻한 자연광, 흰색·초록 계열', 'warm_food': '따뜻한 아침 햇살, 나무·크림색 계열',
+    'premium': '차분하고 고급스러운 어두운 배경, 은은한 조명', 'clean_living': '깨끗한 흰색·하늘색 계열 생활 공간',
+    'family': '따뜻하고 부드러운 파스텔 톤 가정 공간', 'beauty': '부드러운 연분홍·베이지 톤, 여백 많은 구도',
+}
+
+
+def scene_prompt(cfg, name, visual, tone=''):
+    L = cfg['layers']
+    return '\n'.join(x for x in [
+        L.get('scene') or DEFAULT_CFG['layers']['scene'],
+        f"상품: {_clip(name, 80)}",
+        f"장면: {_clip(visual, 200) or '이 상품을 실제로 쓰는 자연스러운 생활 장면'}",
+        f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
+    ] if x)
+
+
+def make_scene(username, img, mt, name, visual, tone='', log=None):
+    """제품 사진 → AI 연출사진(JPEG). 반환 {jpeg: data URL, w, h, model}. 실패면 ValueError."""
+    import ai_service
+    from photo_register_service import _keys
+    log = log or (lambda m: None)
+    _s0, _ak, gk = _keys(username)
+    if not gk:
+        raise ValueError('Gemini 키가 없습니다 — 연출사진은 Gemini로만 만듭니다(관리자 공용 키 확인)')
+    prompt = scene_prompt(get_cfg(), name, visual, tone)
+    log('연출사진 만드는 중… (AI, 10~30초)')
+    data, mime, err = ai_service.gemini_image(gk, prompt, img, mt, feature='detail_img')
+    if not data:
+        raise ValueError(f'연출사진 생성 실패: {err}')
+    # 화면으로 넘길 크기 줄이기(PNG 1~3MB → 긴 변 1200px JPEG)
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert('RGB')
+        im.thumbnail((1200, 1200))
+        buf = io.BytesIO()
+        im.save(buf, 'JPEG', quality=88)
+        data, mime, (w, h) = buf.getvalue(), 'image/jpeg', im.size
+    except Exception:
+        w = h = 0
+    import base64
+    return {'jpeg': f"data:{mime};base64,{base64.b64encode(data).decode()}", 'w': w, 'h': h,
+            'model': ai_service.GEMINI_IMAGE_MODEL}
 
 
 def mark_registered(log_id, username, origin_no, n_imgs, tone=''):

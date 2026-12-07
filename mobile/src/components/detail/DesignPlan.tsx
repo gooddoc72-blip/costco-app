@@ -45,6 +45,8 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
   const [rbusy, setRbusy] = useState(false);
   const [mix, setMix] = useState(true);
   const [useD, setUseD] = useState(false);
+  const [sceneBusy, setSceneBusy] = useState<Record<number, string>>({});   // 🪄 연출사진 만드는 중(섹션 번호별)
+  const anyScene = Object.keys(sceneBusy).length > 0;
   const live = useRef({ plan, res, mix, photos: input.photos });
   live.current = { plan, res, mix, photos: input.photos };
 
@@ -126,6 +128,20 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
       const r = await ddesign.text(plan, res.facts);
       onUseText(r.text); setUsed('✅ 상세설명에 넣었습니다 — 위 📝 상세설명에서 확인하세요');
     } catch (e) { setErr((e as Error).message); }
+  }
+
+  async function makeScene(i: number) {
+    const s = plan?.sections[i];
+    if (!plan || !s || !input.photo) return;
+    const say = (m: string) => setSceneBusy(b => ({ ...b, [i]: m }));
+    say('사진 올리는 중…'); setErr('');
+    try {
+      const { job } = await ddesign.scene({ name: 'p0.jpg', content_b64: await shrinkJpegB64(input.photo, 1024) },
+        input.name, s.visual || s.title, plan.tone);
+      const r = await waitJob<{ jpeg: string }>(job, say);
+      setSec(i, { image: r.jpeg });
+    } catch (e) { setErr('연출사진: ' + (e as Error).message); }
+    finally { setSceneBusy(b => { const x = { ...b }; delete x[i]; return x; }); }
   }
 
   const set = (p: Partial<Plan>) => setPlan(x => x && { ...x, ...p });
@@ -220,9 +236,9 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-xs font-semibold">{i + 1}. {s.type} <span className="font-normal text-gray-400">{meta?.sections[s.type]?.split(' (')[0]}</span></span>
                   <span className="flex gap-1">
-                    <button onClick={() => move(i, -1)} className="text-xs border rounded px-1.5">▲</button>
-                    <button onClick={() => move(i, 1)} className="text-xs border rounded px-1.5">▼</button>
-                    <button onClick={() => del(i)} className="text-xs border rounded px-1.5 text-gray-500">✕</button>
+                    <button onClick={() => move(i, -1)} disabled={anyScene} className="text-xs border rounded px-1.5 disabled:opacity-30">▲</button>
+                    <button onClick={() => move(i, 1)} disabled={anyScene} className="text-xs border rounded px-1.5 disabled:opacity-30">▼</button>
+                    <button onClick={() => del(i)} disabled={anyScene} className="text-xs border rounded px-1.5 text-gray-500 disabled:opacity-30">✕</button>
                   </span>
                 </div>
                 <input value={s.title} onChange={e => setSec(i, { title: e.target.value })} placeholder="제목" className={inp} />
@@ -237,6 +253,21 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
                   <input value={s.overlay} onChange={e => setSec(i, { overlay: e.target.value })} placeholder="이미지 위 문구" className={inp} />
                   <input value={s.visual} onChange={e => setSec(i, { visual: e.target.value })} placeholder="사진 연출 지시" className={inp} />
                 </div>
+                {s.type === 'lifestyle' && (
+                  <div className="space-y-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {s.image && <img src={s.image} alt="연출사진" className="w-full rounded border" />}
+                    <div className="flex gap-1">
+                      <button onClick={() => makeScene(i)} disabled={!!sceneBusy[i] || !input.photo || disabled}
+                        className="flex-1 text-xs bg-violet-600 text-white rounded py-1.5 disabled:opacity-40">
+                        {sceneBusy[i] ? `⏳ ${sceneBusy[i]}` : s.image ? '🔄 다시 만들기' : '🪄 연출사진 만들기'}
+                      </button>
+                      {s.image && <button onClick={() => setSec(i, { image: undefined })} className="text-xs border rounded px-2">🗑 빼기</button>}
+                    </div>
+                    <div className="text-[10px] text-gray-500">대표 사진 속 상품을 &apos;사진 연출 지시&apos; 장면에 넣습니다 · 1장 약 55원 ·
+                      이미지 아래에 &apos;연출 이미지&apos;가 표시됩니다. 포장 글자·모양이 실제와 다르면 다시 만들거나 빼세요.</div>
+                  </div>
+                )}
                 {!!s.facts.length && <div className="text-[10px] text-gray-400">근거: {s.facts.join(', ')}</div>}
               </div>
             ))}
@@ -288,7 +319,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
                   <div className="text-[11px] text-gray-500">
                     {view.length}장 · 약 {Math.round(view.reduce((a, r) => a + r.jpeg.length * 0.75, 0) / 1024)}KB ·
                     아래 크기가 손님 휴대폰에서 보이는 크기입니다. 고치면 자동으로 다시 그립니다.
-                    {plan.sections.some(s => s.type === 'lifestyle') && ' 연출사진(lifestyle) 섹션은 다음 단계 전까지 빠집니다.'}
+                    {plan.sections.some(s => s.type === 'lifestyle' && !s.image) && ' 연출사진을 만들지 않은 lifestyle 섹션은 빠집니다.'}
                   </div>
                   <div className="rounded-lg overflow-hidden border">
                     {/* eslint-disable-next-line @next/next/no-img-element */}

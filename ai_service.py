@@ -546,6 +546,54 @@ def claude_vision(api_key, image_bytes, media_type, system, user_text,
         return None, str(e)
 
 
+GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image"     # 12/6 시험 호출: 1장 7.2초·약 55원
+
+
+def gemini_image(api_key, prompt, image_bytes=None, media_type='image/jpeg', *,
+                 model=GEMINI_IMAGE_MODEL, aspect='4:3', timeout=120, feature='detail_img'):
+    """Gemini 이미지 생성(참고 사진 1장 + 지시문) → (bytes, mime, err).
+    _gemini_post는 글자만 꺼내므로 따로 둔다. 사용량은 같은 장부(ai_usage_log)에 적는다."""
+    _blocked = _usage_gate()
+    if _blocked:
+        return None, None, _blocked
+    parts = [{"text": str(prompt)}]
+    if image_bytes:
+        parts.append({"inline_data": {"mime_type": media_type or 'image/jpeg',
+                                      "data": base64.b64encode(image_bytes).decode()}})
+    body = {"contents": [{"parts": parts}],
+            "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect}}}
+    last = None
+    for _try in range(2):                       # 400이면 비율 지정을 빼고 한 번 더
+        try:
+            r = requests.post(GEMINI_URL.format(model=model),
+                              headers={"x-goog-api-key": str(api_key).strip(),
+                                       "content-type": "application/json"},
+                              json=body, timeout=timeout)
+        except Exception as e:
+            return None, None, f"Gemini 응답 없음({type(e).__name__})"
+        if r.status_code == 200:
+            data = r.json()
+            _track_gemini(model, feature, data)
+            for c in data.get("candidates") or []:
+                for p in (c.get("content") or {}).get("parts") or []:
+                    d = p.get("inlineData") or p.get("inline_data")
+                    if d and d.get("data"):
+                        return (base64.b64decode(d["data"]),
+                                d.get("mimeType") or d.get("mime_type") or "image/png", None)
+            why = ((data.get("promptFeedback") or {}).get("blockReason")
+                   or ((data.get("candidates") or [{}])[0].get("finishReason")) or "응답에 이미지 없음")
+            return None, None, f"이미지가 오지 않았습니다 ({why})"
+        try:
+            last = f"[{r.status_code}] {(r.json().get('error') or {}).get('message', '')[:200]}"
+        except Exception:
+            last = f"[{r.status_code}] {r.text[:200]}"
+        if r.status_code == 400 and "imageConfig" in body["generationConfig"]:
+            body["generationConfig"].pop("imageConfig", None)
+            continue
+        break
+    return None, None, last
+
+
 def gemini_vision(api_key, image_bytes, media_type, system, user_text,
                   max_tokens=600, model=GEMINI_MODEL, max_edge=1092, thinking=False,
                   feature=''):

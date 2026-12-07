@@ -81,6 +81,27 @@ export function filePic(f: File, maxEdge = 1400): Promise<Pic> {
   return p;
 }
 
+const urlCache = new Map<string, Promise<Pic>>();
+/** data URL(서버가 넘긴 연출사진) → 캔버스. 같은 사진은 한 번만 푼다. */
+export function urlPic(src: string): Promise<Pic> {
+  const hit = urlCache.get(src);
+  if (hit) return hit;
+  const p = new Promise<Pic>((res, rej) => {
+    const i = new Image();
+    i.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = i.naturalWidth; c.height = i.naturalHeight;
+      c.getContext('2d')!.drawImage(i, 0, 0);
+      res(c);
+    };
+    i.onerror = () => rej(new Error('연출사진을 열 수 없습니다'));
+    i.src = src;
+  });
+  if (urlCache.size > 12) urlCache.clear();
+  urlCache.set(src, p);
+  return p;
+}
+
 /** 제품 사진의 대표색(채도 있는 색 중 가장 많은 색상대) — 톤 팔레트의 보조색으로 섞는다. 못 찾으면 null. */
 export function pickColor(p: Pic): string | null {
   const n = 32, c = document.createElement('canvas');
@@ -229,7 +250,7 @@ class G {
 }
 
 // ── 섹션 블록 ──
-interface RC { plan: Plan; pics: Pic[]; next: () => Pic | undefined }
+interface RC { plan: Plan; pics: Pic[]; next: () => Pic | undefined; scene: (s: Section) => Pic | undefined }
 
 /** 섹션 머리: (이미지 위 문구 → 작은 알약) · 제목 · 본문 */
 function head(g: G, s: Section, opt: { body?: boolean } = {}) {
@@ -302,7 +323,16 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     if (items(s).length) { g.space(32); bullets(g, items(s)); }
     return true;
   },
-  lifestyle() { return false; },        // C단계(AI 연출사진) 전까지 빠진다
+  lifestyle(g, s, rc) {                  // 🪄 AI 연출사진 — 만든 사진이 있을 때만(없으면 빠진다)
+    const t = g.t, p = rc.scene(s);
+    if (!p) return false;
+    if (s.title || s.overlay) { head(g, s, { body: false }); g.space(44); }
+    g.pic(p, CW, 900);
+    g.space(14);
+    g.text('연출 이미지', { size: SIZE.small, color: t.sub, align: 'center' });   // 실제와 다르게 보이는 표시·광고 방지
+    if (s.body) { g.space(28); g.text(s.body, { size: SIZE.body, color: t.sub, align: 'center', lh: 1.6 }); }
+    return true;
+  },
   howto(g, s) {
     const t = g.t;
     head(g, s);
@@ -389,7 +419,12 @@ export async function renderDesign(plan: Plan, pics: Pic[], opt: { tone?: string
   const mc = opt.mix && pics[0] ? pickColor(pics[0]) : null;
   const t: Theme = mc ? { ...base, accent2: mc } : base;
   let pi = 0;
-  const rc: RC = { plan, pics, next: () => pics.length ? pics[pics.length > 1 ? 1 + (pi++ % (pics.length - 1)) : 0] : undefined };
+  const scenes = new Map<string, Pic>();
+  for (const s of plan.sections) if (s.image && !scenes.has(s.image)) scenes.set(s.image, await urlPic(s.image));
+  const rc: RC = {
+    plan, pics, scene: s => (s.image ? scenes.get(s.image) : undefined),
+    next: () => pics.length ? pics[pics.length > 1 ? 1 + (pi++ % (pics.length - 1)) : 0] : undefined,
+  };
   const scratch = document.createElement('canvas').getContext('2d')!;
   const out: Rendered[] = [];
   let alt = 0;

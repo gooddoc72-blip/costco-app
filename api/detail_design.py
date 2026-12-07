@@ -71,6 +71,30 @@ def text(req: CheckReq, user: dict = Depends(require_login)):
     return {'text': dd.plan_to_text(req.plan)}
 
 
+class SceneReq(BaseModel):
+    image: dict                        # 제품 사진(대표)
+    name: str
+    visual: str = ""                   # 섹션의 '사진 연출 지시'
+    tone: str = ""
+
+
+@router.post("/scene")
+def scene(req: SceneReq, user: dict = Depends(require_login)):
+    """🪄 연출사진 1장 (Gemini 이미지, 약 55원) — 백그라운드 작업."""
+    from api.naver_reg import _start, _bytes, Img
+    b, mt = _bytes(Img(**req.image))
+    u = user["username"]
+
+    def fn(log):
+        import ai_service
+        ai_service.set_current_user(u)          # 새 스레드 — AI 사용량 귀속
+        try:
+            return dd.make_scene(u, b, mt, req.name, req.visual, req.tone, log=log)
+        except ValueError as e:
+            raise RuntimeError(str(e))
+    return _start(user, 'scene', fn)
+
+
 class UploadReq(BaseModel):
     image: dict                        # {name, content_b64} — 화면이 그린 860px 디자인 이미지 1장
 

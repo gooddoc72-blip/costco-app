@@ -64,6 +64,8 @@ FEATURE_LABELS = {
     'brief':    '정산 브리핑',
     'ask':      '화면 질문',
     'trend':    'SNS 트렌드 회의',
+    'detail':   '상세페이지 기획안',
+    'detail_img': '상세페이지 연출사진',
     '':         '기타',
 }
 

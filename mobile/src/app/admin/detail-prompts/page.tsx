@@ -62,7 +62,7 @@ export default function DetailPromptsPage() {
 
   const L = layers;
   const setL = (p: Partial<PromptLayers>) => setLayers(x => x && { ...x, ...p });
-  const reset = (path: 'role' | 'common' | 'tone_guide') => def && setL({ [path]: def.layers[path] } as Partial<PromptLayers>);
+  const reset = (path: 'role' | 'common' | 'tone_guide' | 'scene') => def && setL({ [path]: def.layers[path] } as Partial<PromptLayers>);
 
   return (
     <>
@@ -86,7 +86,7 @@ export default function DetailPromptsPage() {
 
         {L && tab === 'common' && (
           <section className="bg-white rounded-xl border p-3 space-y-3">
-            {([['role', '1 역할 지시', 10], ['common', '2 공통 규칙 — 모든 상품', 12], ['tone_guide', '톤 선택 기준', 5]] as const).map(([k, lbl, rows]) => (
+            {([['role', '1 역할 지시', 10], ['common', '2 공통 규칙 — 모든 상품', 12], ['tone_guide', '톤 선택 기준', 5], ['scene', '🪄 연출사진 지침 (AI 이미지)', 7]] as const).map(([k, lbl, rows]) => (
               <label key={k} className="block text-xs text-gray-600">
                 <span className="flex justify-between"><b>{lbl}</b>
                   <button type="button" onClick={() => reset(k)} className="underline text-gray-400">기본값</button></span>

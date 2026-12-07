@@ -304,7 +304,10 @@ def job(jid: str, user: dict = Depends(require_login)):
         j = _JOBS.get(jid)
         if not j or j['user'] != user["username"]:
             raise HTTPException(status_code=404, detail='작업을 찾지 못했습니다')
-        return {k: j[k] for k in ('status', 'msg', 'result')}
+        out = {k: j[k] for k in ('status', 'msg', 'result')}
+        if j['kind'] == 'scene' and j['status'] == 'ok':
+            _JOBS.pop(jid, None)          # 연출사진(수 MB)은 넘긴 뒤 바로 지운다(메모리 2GB)
+        return out
 
 
 # 🎨 상세페이지 기획안(/api/nreg/design/*) — 같은 작업표를 쓰려고 여기 아래에 붙인다
