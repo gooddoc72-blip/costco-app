@@ -688,7 +688,17 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     import ai_access as _aa
     _ph_open = _aa.is_open(USERNAME, IS_ADMIN)        # 관리자 + 관리자가 오픈한 사용자(12/7)
     if (_ph_aikey or _ph_gkey) and not _ph_open:
-        st.caption("📷 사진으로 신상품 등록(AI)은 관리자 승인 후 쓸 수 있습니다 — 휴대폰 화면 더보기 › 🎨 상세페이지 AI에서 사용 요청하세요.")
+        # 승인 전 사용자 — 여기서 바로 사용 요청. 관리자가 입금 확인 후 관리자 › 사용자 목록에서 연다(12/7).
+        with st.expander("📷 제품사진 + 가격사진으로 신상품 등록 — 🔒 관리자 승인 필요", expanded=False):
+            st.markdown("사진만 올리면 AI가 상품명·가격·카테고리·상세페이지를 채워 등록하는 기능입니다. "
+                        "관리자 공용 AI를 쓰므로 **사용 요청 → 관리자 안내에 따라 입금 → 관리자가 열어 드립니다.** "
+                        "열린 뒤 쓴 AI 비용은 월말 정산 때 AI비로 함께 청구됩니다.")
+            _req_at = _aa.status(USERNAME)['requested_at']
+            if _req_at:
+                st.success(f"📩 {_req_at}에 사용 요청했습니다 — 관리자가 열어 주면 이 메뉴가 바로 열립니다.")
+            elif st.button("📩 사용 요청하기", key="ai_design_req_btn", type="primary"):
+                _aa.request(USERNAME)
+                st.rerun()
     if (_ph_aikey or _ph_gkey) and _ph_open:
         with st.expander("📷 제품사진(여러 장) + 가격사진으로 신상품 등록 (건별)", expanded=False):
             if not (_ph_oc and _ph_os):
