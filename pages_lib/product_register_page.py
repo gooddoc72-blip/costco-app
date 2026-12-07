@@ -27,6 +27,11 @@ def _planned(c, connected):
 
 
 def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
+    # 🎨 상세페이지 기능(기획안·디자인·연출사진·에이전시·리뉴얼·성과)은 새 화면(/m)에만 있다 — PC에서도 브라우저로 연다
+    st.markdown(
+        "🎨 **상세페이지 디자인** (새 화면, PC 브라우저에서도 됩니다) — "
+        "[📷 사진 등록 + 기획안·디자인](/m/naver-register) · [🔁 리뉴얼](/m/renewal) · "
+        "[🧪 스튜디오](/m/studio) · [📈 성과](/m/detail-perf)")
     stat = {x['key']: x for x in channels.status(settings)}
     labels = []
     for c in channels.CHANNELS:

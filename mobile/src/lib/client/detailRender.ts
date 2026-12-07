@@ -419,17 +419,30 @@ function generic(g: G, s: Section) {
   return true;
 }
 
+function rgb(h: string) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function lum(h: string) { const [r, g, b] = rgb(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
+function shade(h: string, f: number) {
+  return '#' + rgb(h).map(c => Math.max(0, Math.min(255, Math.round(c + 255 * f))).toString(16).padStart(2, '0')).join('');
+}
+
 export interface Rendered { type: string; title: string; jpeg: string; w: number; h: number }
 
 /**
  * 기획안 → 섹션별 860px JPEG(data URL). 한 섹션이 1,500px을 넘으면 잘라 여러 장으로.
  * pics: 휴대폰 제품 사진(첫 장이 대표). mix: 제품 대표색을 보조색으로 섞을지.
  */
-export async function renderDesign(plan: Plan, pics: Pic[], opt: { tone?: string; mix?: boolean } = {}): Promise<Rendered[]> {
+export interface KitColors { accent?: string; accent2?: string; bg?: string }
+
+export async function renderDesign(plan: Plan, pics: Pic[], opt: { tone?: string; mix?: boolean; kit?: KitColors | null } = {}): Promise<Rendered[]> {
   await loadFonts();
   const base = THEMES[opt.tone || plan.tone] || THEMES.clean_living;
   const mc = opt.mix && pics[0] ? pickColor(pics[0]) : null;
-  const t: Theme = mc ? { ...base, accent2: mc } : base;
+  let t: Theme = mc ? { ...base, accent2: mc } : base;
+  // 🏷 브랜드 키트 색이 있으면 톤 색보다 우선(E단계). 배경을 바꾸면 보조 배경도 같이 맞춘다.
+  const k = opt.kit;
+  if (k?.accent) t = { ...t, accent: k.accent, onAccent: lum(k.accent) > 0.6 ? '#1a1a1a' : '#ffffff' };
+  if (k?.accent2) t = { ...t, accent2: k.accent2 };
+  if (k?.bg) t = { ...t, bg: k.bg, bg2: shade(k.bg, lum(k.bg) > 0.5 ? -0.05 : 0.08) };
   let pi = 0;
   const scenes = new Map<string, Pic>();
   for (const s of plan.sections) if (s.image && !scenes.has(s.image)) scenes.set(s.image, await urlPic(s.image));

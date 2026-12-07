@@ -16,6 +16,8 @@ const sections: Array<{
     links: [
       { href: '/register', label: '상품등록', icon: Store, desc: '네이버·쿠팡·11번가·G마켓·오늘의집 — 채널별 등록' },
       { href: '/renewal', label: '상세페이지 리뉴얼', icon: Store, desc: '이미 올린 네이버 상품 상세페이지 진단·새 디자인 교체' },
+      { href: '/studio', label: '상세페이지 스튜디오', icon: Store, desc: '사입·자체 브랜드 상품 상세페이지 이미지 만들기(내려받기)' },
+      { href: '/detail-perf', label: '상세페이지 성과', icon: TrendingUp, desc: '디자인 등록·리뉴얼 전후 주문 비교' },
       { href: '/products', label: '제품 DB', icon: Package, desc: '단가/분할수량 관리' },
       { href: '/settlement', label: '정산 매칭', icon: CreditCard, desc: 'CSV 업로드 + 매칭' },
       { href: '/rank', label: '키워드 순위', icon: TrendingUp, desc: '검색 노출 추적' },

@@ -240,7 +240,65 @@ OUTPUT_RULE = """[출력 형식 — 이 JSON 하나만, 설명·코드블록 없
 섹션은 4~8개. hero를 맨 앞에 둔다."""
 
 
-def build_prompt(cfg, source, cat_key, facts, extra=''):
+# ── 🏷 브랜드 키트 (E단계, 관리자) ─────────────────────────────────
+KITS_KEY = 'detail_brand_kits'
+_HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
+
+
+def list_kits():
+    from db_auth import get_global_setting
+    try:
+        k = json.loads(get_global_setting(KITS_KEY) or '[]')
+        return k if isinstance(k, list) else []
+    except Exception:
+        return []
+
+
+def get_kit(kit_id):
+    return next((k for k in list_kits() if str(k.get('id')) == str(kit_id or '')), None) if kit_id else None
+
+
+def _clean_kit(k):
+    def words(v):
+        v = v if isinstance(v, list) else str(v or '').replace('\n', ',').split(',')
+        return [str(x).strip() for x in v if str(x).strip()][:40]
+    out = {'id': re.sub(r'[^\w-]', '', str(k.get('id') or ''))[:24] or datetime.now().strftime('k%y%m%d%H%M%S'),
+           'name': _clip(k.get('name'), 40), 'story': _clip(k.get('story'), 300), 'voice': _clip(k.get('voice'), 300),
+           'must': words(k.get('must')), 'banned': words(k.get('banned'))}
+    for c in ('accent', 'accent2', 'bg'):
+        v = str(k.get(c) or '').strip()
+        out[c] = v if _HEX.match(v) else ''
+    if not out['name']:
+        raise ValueError('브랜드 이름이 필요합니다')
+    return out
+
+
+def save_kit(k):
+    from db_auth import set_global_setting
+    kit = _clean_kit(k or {})
+    kits = [x for x in list_kits() if x.get('id') != kit['id']] + [kit]
+    set_global_setting(KITS_KEY, json.dumps(kits, ensure_ascii=False))
+    return kit
+
+
+def delete_kit(kit_id):
+    from db_auth import set_global_setting
+    set_global_setting(KITS_KEY, json.dumps([x for x in list_kits() if x.get('id') != kit_id], ensure_ascii=False))
+
+
+def kit_text(kit):
+    if not kit:
+        return ''
+    return '\n'.join(x for x in [
+        f"[브랜드 키트 — {kit['name']}] 브랜드 상품은 제품별 톤보다 이 키트가 우선한다.",
+        f"- 브랜드 이야기: {kit['story']}" if kit.get('story') else '',
+        f"- 말투: {kit['voice']}" if kit.get('voice') else '',
+        f"- 꼭 넣을 문구(사실일 때만): {', '.join(kit['must'])}" if kit.get('must') else '',
+        f"- 쓰지 않는 표현: {', '.join(kit['banned'])}" if kit.get('banned') else '',
+    ] if x)
+
+
+def build_prompt(cfg, source, cat_key, facts, extra='', kit=None):
     L = cfg['layers']
     system = '\n\n'.join(x for x in [
         L['role'],
@@ -248,6 +306,7 @@ def build_prompt(cfg, source, cat_key, facts, extra=''):
         f"[출처 규칙 — {SOURCES.get(source, source)}]\n" + L['source'].get(source, ''),
         f"[카테고리 규칙 — {CATEGORIES.get(cat_key, cat_key)}]\n" + L['category'].get(cat_key, ''),
         '[톤 선택 기준]\n' + L['tone_guide'],
+        kit_text(kit),
         '[쓰지 않는 표현]\n' + ', '.join(cfg['banned']),
         OUTPUT_RULE % (', '.join(TONES), ', '.join(f"{k}({v})" for k, v in SECTION_TYPES.items())),
     ] if x.strip())
@@ -355,18 +414,23 @@ def check(plan, facts, banned):
 
 
 # ── 생성 ─────────────────────────────────────────────────────────
-def _log(username, source, cat_key, version, provider, name, plan, checks):
+def _log(username, source, cat_key, version, provider, name, plan, checks, mode='quick', kit='', meeting=None):
     conn = get_auth_db()
     try:
         conn.execute("""CREATE TABLE IF NOT EXISTS detail_design_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, username TEXT, source TEXT,
             cat_key TEXT, prompt_version INTEGER, provider TEXT, product_name TEXT,
             plan_json TEXT, checks_json TEXT)""")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(detail_design_log)")}
+        for c, t in (('mode', 'TEXT'), ('kit_id', 'TEXT'), ('meeting_json', 'TEXT')):
+            if c not in cols:
+                conn.execute(f"ALTER TABLE detail_design_log ADD COLUMN {c} {t}")
         cur = conn.execute(
             "INSERT INTO detail_design_log (created_at, username, source, cat_key, prompt_version, provider,"
-            " product_name, plan_json, checks_json) VALUES (?,?,?,?,?,?,?,?,?)",
+            " product_name, plan_json, checks_json, mode, kit_id, meeting_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), username, source, cat_key, int(version or 0),
-             provider, name, json.dumps(plan, ensure_ascii=False), json.dumps(checks, ensure_ascii=False)))
+             provider, name, json.dumps(plan, ensure_ascii=False), json.dumps(checks, ensure_ascii=False),
+             mode, kit, json.dumps(meeting or [], ensure_ascii=False)))
         conn.commit()
         return cur.lastrowid
     finally:
@@ -440,7 +504,7 @@ def mark_registered(log_id, username, origin_no, n_imgs, tone=''):
         conn.close()
 
 
-def generate(username, img, mt, f, source='costco', extra='', log=None):
+def generate(username, img, mt, f, source='costco', extra='', log=None, mode='quick', kit_id=''):
     """기획안 생성. f: 화면 값(name, volume, brand, manufacturer, cat_full, sale_price,
     delivery, spec_rows, extra_facts). 반환 {plan, checks, facts, version, cat_key, log_id}."""
     import ai_service
@@ -455,22 +519,31 @@ def generate(username, img, mt, f, source='costco', extra='', log=None):
     facts = build_facts(f)
     if len(facts) < 3:
         raise ValueError('사실표가 너무 비었습니다 — 상품명·용량·한글표시사항을 먼저 채워 주세요')
-    system, user = build_prompt(cfg, source, cat_key, facts, extra)
-    log('기획안 쓰는 중… (AI)')
-    txt, err, prov = ai_service.ai_vision(system, user, img, mt, gemini_key=gk, anthropic_key=ak,
-                                          max_tokens=3500, feature='detail')
-    raw = ai_service._extract_json(txt, where='detail_design') if txt else None
-    if not raw:
-        raise ValueError(f'기획안 생성 실패: {err or "AI 응답을 읽지 못했습니다"}')
+    kit = get_kit(kit_id)
+    banned = cfg['banned'] + [w for w in (kit or {}).get('banned', []) if w not in cfg['banned']]
+    meeting = []
+    if mode == 'agency':
+        import detail_agency
+        raw, prov, meeting = detail_agency.run(ak, gk, img, mt, cfg, source, cat_key, facts, extra, kit, banned, log)
+    else:
+        system, user = build_prompt(cfg, source, cat_key, facts, extra, kit)
+        log('기획안 쓰는 중… (AI)')
+        txt, err, prov = ai_service.ai_vision(system, user, img, mt, gemini_key=gk, anthropic_key=ak,
+                                              max_tokens=3500, feature='detail')
+        raw = ai_service._extract_json(txt, where='detail_design') if txt else None
+        if not raw:
+            raise ValueError(f'기획안 생성 실패: {err or "AI 응답을 읽지 못했습니다"}')
     plan = normalize(raw, cat_key)
     log('검사 중… (금지어·숫자)')
-    checks = check(plan, facts, cfg['banned'])
+    checks = check(plan, facts, banned)
     try:
-        lid = _log(username, source, cat_key, cfg.get('version'), prov, _s(f.get('name')), plan, checks)
+        lid = _log(username, source, cat_key, cfg.get('version'), prov, _s(f.get('name')), plan, checks,
+                   mode=mode, kit=(kit or {}).get('id', ''), meeting=meeting)
     except Exception:
         lid = None
     return {'plan': plan, 'checks': checks, 'facts': facts, 'version': cfg.get('version') or 0,
-            'cat_key': cat_key, 'provider': prov, 'log_id': lid}
+            'cat_key': cat_key, 'provider': prov, 'log_id': lid, 'mode': mode, 'meeting': meeting,
+            'kit': kit}
 
 
 def plan_to_text(plan):

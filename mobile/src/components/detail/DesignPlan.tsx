@@ -12,7 +12,7 @@ import clsx from 'clsx';
 import Link from 'next/link';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { waitJob, Delivery } from '@/lib/client/nreg';
-import { ddesign, Plan, Section, Check, Fact, PlanResult, DesignMeta } from '@/lib/client/ddesign';
+import { ddesign, Plan, Section, Check, Fact, PlanResult, DesignMeta, Meeting } from '@/lib/client/ddesign';
 import { renderDesign, designText, filePic, THEMES, Rendered } from '@/lib/client/detailRender';
 
 export interface DesignInput {
@@ -30,13 +30,35 @@ const inp = 'w-full border border-gray-200 rounded px-2 py-1 text-xs';
 /** 🪄 AI 연출사진을 넣을 수 있는 섹션 — 실제 제품 사진 자리(hero·photo·size)와 표·안내(spec·notice·costco)는 뺀다 */
 const SCENE_TYPES = ['lifestyle', 'howto', 'empathy', 'features'];
 
-export default function DesignPlan({ input, disabled, onUseText, onDesign, openInit, designOnly }: {
+const ROLE_IC: Record<string, string> = { '리서처': '🔎', '기획·카피': '✍️', '검수': '🧐', '수정': '🔧' };
+function MeetingLine({ m }: { m: Meeting }) {
+  const o = m.out as Record<string, unknown>;
+  const issues = Array.isArray(o.issues) ? (o.issues as { where?: string; problem?: string; fix?: string }[]) : null;
+  return (
+    <li className="border-l-2 border-violet-200 pl-2">
+      <b>{ROLE_IC[m.role] || '•'} {m.role}</b> <span className="text-gray-400">{m.provider}</span>
+      {issues ? (
+        <div>{o.pass ? '✅ 통과' : '❌ 고칠 점 있음'}{o.score != null && ` · ${o.score}점`}
+          {issues.map((x, i) => <div key={i} className="text-gray-600">- {x.where}: {x.problem} → {x.fix}</div>)}</div>
+      ) : (
+        <pre className="whitespace-pre-wrap text-gray-600 font-sans">{Object.entries(o).map(([k, v]) =>
+          `${k}: ${Array.isArray(v) ? v.map(x => typeof x === 'object' ? JSON.stringify(x) : x).join(' / ') : typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n')}</pre>
+      )}
+    </li>
+  );
+}
+
+export default function DesignPlan({ input, disabled, onUseText, onDesign, openInit, designOnly, onView, initSource }: {
   input: DesignInput; disabled: boolean; onUseText: (t: string) => void;
   onDesign?: (d: DesignHook | null) => void;
   openInit?: boolean; designOnly?: boolean;   // 리뉴얼 화면: 처음부터 펼침 · '상세설명 채우기' 숨김
+  onView?: (v: { imgs: string[]; text: string } | null) => void;   // 🧪 스튜디오: 그린 이미지를 부모가 내려받게
+  initSource?: string;
 }) {
   const [meta, setMeta] = useState<DesignMeta | null>(null);
-  const [source, setSource] = useState('costco');
+  const [source, setSource] = useState(initSource || 'costco');
+  const [mode, setMode] = useState<'quick' | 'agency'>('quick');
+  const [kitId, setKitId] = useState('');
   const [extra, setExtra] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -51,14 +73,15 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
   const [useD, setUseD] = useState(false);
   const [sceneBusy, setSceneBusy] = useState<Record<number, string>>({});   // 🪄 연출사진 만드는 중(섹션 번호별)
   const anyScene = Object.keys(sceneBusy).length > 0;
-  const live = useRef({ plan, res, mix, photos: input.photos });
-  live.current = { plan, res, mix, photos: input.photos };
+  const kit = meta?.kits?.find(k => k.id === kitId) || null;
+  const live = useRef({ plan, res, mix, photos: input.photos, kit });
+  live.current = { plan, res, mix, photos: input.photos, kit };
 
   async function renderNow() {
     const L = live.current;
     if (!L.plan) throw new Error('기획안이 없습니다');
     const pics = await Promise.all(L.photos.slice(0, 6).map(f => filePic(f)));
-    return renderDesign(L.plan, pics, { mix: L.mix });
+    return renderDesign(L.plan, pics, { mix: L.mix, kit: L.kit });
   }
   async function draw() {
     setRbusy(true); setErr('');
@@ -71,7 +94,11 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     const t = setTimeout(() => { renderNow().then(setView).catch(() => {}); }, 800);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, mix]);
+  }, [plan, mix, kitId]);
+  useEffect(() => {
+    onView?.(view && plan ? { imgs: view.map(r => r.jpeg), text: designText(plan) } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   const hook = useRef<DesignHook['make']>(async (onMsg) => {
     onMsg('디자인 이미지 그리는 중…');
@@ -106,7 +133,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
         name: input.name, volume: input.volume, brand: input.brand, manufacturer: input.manufacturer,
         cat_full: input.cat_full, sale_price: input.sale, delivery: input.delivery,
         spec_rows: input.rows.filter(([k, v]) => k.trim() && v.trim()), source, extra,
-        extra_facts: input.extra_facts,
+        extra_facts: input.extra_facts, mode, kit_id: kitId,
       });
       const r = await waitJob<PlanResult>(job, setBusy);
       setRes(r); setPlan(r.plan); setChecks(r.checks);
@@ -120,7 +147,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     if (!plan || !res) return;
     if (first.current) { first.current = false; return; }
     const t = setTimeout(() => {
-      ddesign.check(plan, res.facts).then(r => setChecks(r.checks)).catch(() => {});
+      ddesign.check(plan, res.facts, kitId).then(r => setChecks(r.checks)).catch(() => {});
     }, 700);
     return () => clearTimeout(t);
   }, [plan, res]);
@@ -187,6 +214,18 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
           <label className="text-xs text-gray-500">추가 요청 (선택)
             <input value={extra} onChange={e => setExtra(e.target.value)} placeholder="예: 캠핑용으로 강조" className={inp} />
           </label>
+          <label className="text-xs text-gray-500">만드는 방식
+            <select value={mode} onChange={e => setMode(e.target.value as 'quick' | 'agency')} className={inp}>
+              <option value="quick">⚡ 빠른 모드 (AI 1회)</option>
+              <option value="agency">🏢 에이전시 모드 (리서치·기획·검수, 약 1분·3~4배 비용)</option>
+            </select>
+          </label>
+          <label className="text-xs text-gray-500">브랜드 키트 {meta?.is_admin && <Link href="/admin/brand-kits" className="underline text-violet-700">관리</Link>}
+            <select value={kitId} onChange={e => setKitId(e.target.value)} className={inp}>
+              <option value="">없음 (제품별 톤)</option>
+              {(meta?.kits || []).map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+            </select>
+          </label>
         </div>
         <button onClick={make} disabled={disabled || !!busy || !input.photo || !input.name.trim()}
           className="w-full bg-violet-600 text-white rounded-lg py-2 text-sm disabled:opacity-40">
@@ -196,7 +235,14 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
 
         {plan && res && (
           <div className="space-y-2">
-            <div className="text-[11px] text-gray-400">프롬프트 v{res.version} · {res.provider || 'AI'} · 카테고리 규칙: {meta?.categories[res.cat_key] || res.cat_key}</div>
+            <div className="text-[11px] text-gray-400">프롬프트 v{res.version} · {res.provider || 'AI'} · 카테고리 규칙: {meta?.categories[res.cat_key] || res.cat_key}
+              {res.mode === 'agency' && ' · 🏢 에이전시'}{res.kit && ` · 🏷 ${res.kit.name}`}</div>
+            {!!res.meeting?.length && (
+              <details className="text-xs">
+                <summary className="cursor-pointer text-violet-800">🏢 회의록 ({res.meeting.length}단계)</summary>
+                <ul className="mt-1 space-y-1">{res.meeting.map((m, i) => <MeetingLine key={i} m={m} />)}</ul>
+              </details>
+            )}
 
             {!!checks.length && (
               <ul className="text-xs space-y-0.5">
@@ -330,14 +376,14 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     {view.map((r, i) => <img key={i} src={r.jpeg} alt={r.title || r.type} className="block w-full" />)}
                   </div>
-                  <label className={clsx('flex items-start gap-2 rounded-lg p-2 text-sm', useD ? 'bg-violet-100' : 'bg-violet-50')}>
+                  {onDesign && <label className={clsx('flex items-start gap-2 rounded-lg p-2 text-sm', useD ? 'bg-violet-100' : 'bg-violet-50')}>
                     <input type="checkbox" className="mt-1" checked={useD} onChange={e => toggleUse(e.target.checked)} />
                     {designOnly ? <span><b>이 디자인으로 교체하기</b><br />
                       <span className="text-[11px] text-gray-600">켜면 아래 교체 버튼이 열립니다. 교체 직전에 디자인 이미지를 한 장씩 네이버에 올립니다.</span></span>
                     : <span><b>등록할 때 이 디자인으로 상세페이지 만들기</b><br />
                       <span className="text-[11px] text-gray-600">등록 버튼을 누르면 디자인 이미지를 한 장씩 네이버에 올리고, 상세설명 글·제품사진 묶음 대신 이 디자인이 들어갑니다.
                         제품 상세정보 표와 상단·하단 공통 이미지는 그대로 붙습니다.</span></span>}
-                  </label>
+                  </label>}
                 </>
               )}
             </div>

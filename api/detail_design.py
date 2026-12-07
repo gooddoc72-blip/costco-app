@@ -32,20 +32,24 @@ class PlanReq(BaseModel):
     extra_facts: Optional[List[dict]] = None
     source: str = "costco"
     extra: str = ""                    # 화면의 '추가 요청' (예: 캠핑용으로 강조)
+    mode: str = "quick"                # quick(AI 1회) | agency(리서처·기획·검수·수정, D단계)
+    kit_id: str = ""                   # 브랜드 키트(E단계)
 
 
 @router.post("/plan")
 def plan(req: PlanReq, user: dict = Depends(require_login)):
     from api.naver_reg import _start, _bytes, Img
     b, mt = _bytes(Img(**req.image))
-    f = req.model_dump(exclude={'image', 'source', 'extra'})
+    f = req.model_dump(exclude={'image', 'source', 'extra', 'mode', 'kit_id'})
+    mode = 'agency' if req.mode == 'agency' else 'quick'
     u = user["username"]
 
     def fn(log):
         import ai_service
         ai_service.set_current_user(u)          # 새 스레드 — AI 사용량 귀속
         try:
-            return dd.generate(u, b, mt, f, source=req.source, extra=req.extra, log=log)
+            return dd.generate(u, b, mt, f, source=req.source, extra=req.extra, log=log,
+                               mode=mode, kit_id=req.kit_id)
         except ValueError as e:
             raise RuntimeError(str(e))
     return _start(user, 'plan', fn)
@@ -54,6 +58,7 @@ def plan(req: PlanReq, user: dict = Depends(require_login)):
 class CheckReq(BaseModel):
     plan: dict
     facts: List[dict]
+    kit_id: str = ""
 
 
 @router.post("/check")
@@ -62,7 +67,8 @@ def check(req: CheckReq, user: dict = Depends(require_login)):
     cfg = dd.get_cfg()
     p = dd.normalize(req.plan, 'living')
     p['tone'] = req.plan.get('tone') if req.plan.get('tone') in dd.TONES else p['tone']
-    return {'checks': dd.check(p, req.facts, cfg['banned'])}
+    kit = dd.get_kit(req.kit_id) or {}
+    return {'checks': dd.check(p, req.facts, cfg['banned'] + kit.get('banned', []))}
 
 
 @router.post("/text")
@@ -190,7 +196,36 @@ def renewal_restore(backup_id: int, user: dict = Depends(require_login)):
 @router.get("/meta")
 def meta(user: dict = Depends(require_login)):
     return {'tones': dd.TONES, 'sections': dd.SECTION_TYPES, 'sources': dd.SOURCES,
-            'categories': dd.CATEGORIES, 'is_admin': bool(user.get("is_admin"))}
+            'categories': dd.CATEGORIES, 'is_admin': bool(user.get("is_admin")), 'kits': dd.list_kits()}
+
+
+# ── 🏷 브랜드 키트 (E단계) — 목록은 누구나(선택용), 저장·삭제는 관리자 ──
+@router.get("/kits")
+def kits(user: dict = Depends(require_login)):
+    return {'kits': dd.list_kits()}
+
+
+@router.post("/kits")
+def save_kit(kit: dict, user: dict = Depends(require_login)):
+    _admin(user)
+    try:
+        return {'kit': dd.save_kit(kit)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/kits/{kit_id}/delete")
+def delete_kit(kit_id: str, user: dict = Depends(require_login)):
+    _admin(user)
+    dd.delete_kit(kit_id)
+    return {'ok': True}
+
+
+# ── 📈 성과 (F단계) — 디자인 등록·리뉴얼 전후 주문 비교 ──
+@router.get("/performance")
+def performance(days: int = 14, user: dict = Depends(require_login)):
+    import detail_perf
+    return detail_perf.report(user["username"], max(3, min(int(days), 60)))
 
 
 # ── 관리자: 프롬프트 층·금지어·버전 ──

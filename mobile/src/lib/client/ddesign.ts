@@ -19,11 +19,23 @@ export interface Plan {
 export interface Check { level: 'bad' | 'warn' | 'info'; where: string; msg: string }
 export interface PlanResult {
   plan: Plan; checks: Check[]; facts: Fact[]; version: number; cat_key: string; provider: string;
-  log_id: number | null;
+  log_id: number | null; mode?: 'quick' | 'agency'; meeting?: Meeting[]; kit?: BrandKit | null;
+}
+/** 🏢 에이전시 모드 회의록 한 줄 (D단계) */
+export interface Meeting { role: string; provider: string; out: Record<string, unknown> }
+/** 🏷 브랜드 키트 (E단계, 관리자가 만든다) */
+export interface BrandKit {
+  id: string; name: string; story: string; voice: string; must: string[]; banned: string[];
+  accent: string; accent2: string; bg: string;
+}
+export interface PerfItem {
+  kind: 'design' | 'renewal'; date: string; origin_no: string; name: string; imgs: number;
+  before: { orders: number; qty: number; amount: number }; after: { orders: number; qty: number; amount: number };
+  after_days: number; per_day_before: number; per_day_after: number | null; change_pct: number | null; complete: boolean;
 }
 export interface DesignMeta {
   tones: Record<string, string>; sections: Record<string, string>;
-  sources: Record<string, string>; categories: Record<string, string>; is_admin: boolean;
+  sources: Record<string, string>; categories: Record<string, string>; is_admin: boolean; kits?: BrandKit[];
 }
 export interface PromptLayers {
   role: string; common: string; tone_guide: string; scene: string;
@@ -45,6 +57,7 @@ export interface PlanReq {
   image: Img; name: string; volume: string; brand: string; manufacturer: string; cat_full: string;
   sale_price: number; delivery: Delivery | null; spec_rows: string[][];
   extra_facts?: { k: string; v: string; src?: string }[]; source: string; extra: string;
+  mode?: 'quick' | 'agency'; kit_id?: string;
 }
 
 const B = '/api/nreg/design';
@@ -62,7 +75,11 @@ export const ddesign = {
   renewalRestore: (id: number) => call<{ ok: boolean; origin_no: string }>('POST', `${B}/renewal/restore/${id}`),
   meta: () => call<DesignMeta>('GET', `${B}/meta`),
   plan: (r: PlanReq) => call<{ job: string }>('POST', `${B}/plan`, r),
-  check: (plan: Plan, facts: Fact[]) => call<{ checks: Check[] }>('POST', `${B}/check`, { plan: lean(plan), facts }),
+  check: (plan: Plan, facts: Fact[], kit_id = '') => call<{ checks: Check[] }>('POST', `${B}/check`, { plan: lean(plan), facts, kit_id }),
+  kits: () => call<{ kits: BrandKit[] }>('GET', `${B}/kits`),
+  saveKit: (k: Partial<BrandKit>) => call<{ kit: BrandKit }>('POST', `${B}/kits`, k),
+  deleteKit: (id: string) => call<{ ok: boolean }>('POST', `${B}/kits/${encodeURIComponent(id)}/delete`),
+  performance: (days = 14) => call<{ days: number; items: PerfItem[] }>('GET', `${B}/performance?days=${days}`),
   text: (plan: Plan, facts: Fact[]) => call<{ text: string }>('POST', `${B}/text`, { plan: lean(plan), facts }),
   /** 🪄 연출사진 1장(약 55원) — 작업 id */
   scene: (image: Img, name: string, visual: string, tone: string) =>

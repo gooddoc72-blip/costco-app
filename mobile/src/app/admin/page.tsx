@@ -39,6 +39,10 @@ export default function AdminPage() {
           <div className="font-semibold text-gray-900 text-sm">⚙️ 상세페이지 프롬프트</div>
           <p className="text-[11px] text-gray-500 mt-1">사진 등록의 🎨 기획안이 쓰는 프롬프트 층·쓰지 않는 표현·버전 관리</p>
         </Link>
+        <Link href="/admin/brand-kits" className="block bg-white rounded-xl p-4 shadow-sm border">
+          <div className="font-semibold text-gray-900 text-sm">🏷 브랜드 키트</div>
+          <p className="text-[11px] text-gray-500 mt-1">자체 브랜드·사입 상품의 말투·꼭 넣을 문구·금지어·색 — 기획안과 디자인에 적용</p>
+        </Link>
 
 
         <section className="bg-white rounded-xl p-4 shadow-sm border">
