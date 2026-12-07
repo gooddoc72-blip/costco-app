@@ -15,7 +15,7 @@ import BottomNav from '@/components/BottomNav';
 import BarcodeScanner from '@/components/scan/BarcodeScanner';
 import { num } from '@/lib/fmt';
 import { call } from '@/lib/client/billing';
-import { scan, ScanItem, ScanFound } from '@/lib/client/scan';
+import { scan, ScanItem, ScanFound, TagRead } from '@/lib/client/scan';
 import { ptag, PtRow, shrinkJpegB64 } from '@/lib/client/ptag';
 
 type Mode = 'price' | 'in' | 'out' | 'count';
@@ -41,6 +41,7 @@ export default function ScanPage() {
   // 📸 사진 여러 장 — 읽은 순서대로 하나씩 보여 준다
   const [queue, setQueue] = useState<{ name: string; code: string }[]>([]);
   const [qi, setQi] = useState(0);
+  const aiRead = useRef(new Map<string, TagRead>());     // 코드 → 가격표에서 AI가 읽은 바코드·가격
 
   useEffect(() => {
     call<{ username: string; is_admin: boolean }>('GET', '/api/stock/me').then(setMe).catch(() => {});
@@ -116,6 +117,7 @@ export default function ScanPage() {
             onStart={() => { hold.current = false; }}
             onPhotoAi={async f => {
               const r = await scan.photoCode(f.name, await shrinkJpegB64(f));
+              if (r.code) aiRead.current.set(r.code, r);
               shown.current = '';   // 같은 상품을 다시 찍은 경우에도 새로 보여 준다
               return r.code;
             }}
@@ -151,6 +153,7 @@ export default function ScanPage() {
         {cur?.state === 'error' && <div className="bg-red-50 text-red-700 p-3 rounded-lg text-sm">❌ {cur.code} — {cur.error}</div>}
         {cur?.state === 'done' && cur.item.found && (
           <FoundCard key={cur.item.code + cur.item.product_no} it={cur.item} admin={!!me?.is_admin}
+            tag={aiRead.current.get(cur.item.code)}
             onPhotoStart={photoStart} onPhotoEnd={photoEnd} onNext={next}
             onSaved={(it, note) => { setCur({ state: 'done', item: it }); addLog(it.code, it.name, note); }} />
         )}
@@ -191,12 +194,15 @@ function StockLine({ it }: { it: ScanFound }) {
 
 interface PhotoHooks { onPhotoStart: () => void; onPhotoEnd: () => void; onNext: () => void }
 
-function FoundCard({ it, admin, onSaved, onPhotoStart, onPhotoEnd, onNext }: PhotoHooks & {
+function FoundCard({ it, admin, onSaved, onPhotoStart, onPhotoEnd, onNext, tag }: PhotoHooks & {
   it: ScanFound; admin: boolean; onSaved: (it: ScanItem & { found: true }, note: string) => void;
+  tag?: TagRead;      // 📸 사진으로 읽었을 때 AI가 가격표에서 읽은 바코드·정가
 }) {
-  const [price, setPrice] = useState('');
-  const [disc, setDisc] = useState('');
-  const [end, setEnd] = useState('');
+  const tagOk = !!tag && (!tag.product_no || tag.product_no === it.product_no);
+  const newBc = tagOk && tag!.barcode && tag!.barcode !== it.label_barcode ? tag!.barcode : '';
+  const [price, setPrice] = useState(tagOk && tag!.new_price && tag!.new_price !== it.cur_price ? String(tag!.new_price) : '');
+  const [disc, setDisc] = useState(tagOk && tag!.discount ? String(tag!.discount) : '');
+  const [end, setEnd] = useState(tagOk ? tag!.sale_end || '' : '');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -213,7 +219,7 @@ function FoundCard({ it, admin, onSaved, onPhotoStart, onPhotoEnd, onNext }: Pho
     setBusy(true); setErr(''); setMsg('');
     try {
       const r = await scan.price({
-        code: it.code, product_no: it.product_no, name: it.name, label_barcode: it.label_barcode,
+        code: it.code, product_no: it.product_no, name: it.name, label_barcode: it.label_barcode || newBc,
         new_price: newPrice, final_price: discount ? Math.max(0, newPrice - discount) : newPrice,
         discount, sale_end: saleEnd,
       });
@@ -281,6 +287,27 @@ function FoundCard({ it, admin, onSaved, onPhotoStart, onPhotoEnd, onNext }: Pho
 
       {admin ? (
         <div className="space-y-2 pt-1 border-t border-gray-100">
+          {tagOk && (tag!.new_price > 0 || newBc) && (
+            <div className="bg-blue-50 rounded-lg p-2 space-y-1.5">
+              <div className="text-xs text-blue-900">
+                🏷 가격표 사진에서 읽음 — 상품번호 <b>{it.product_no}</b>
+                {tag!.barcode && <> · 매장 바코드 <b>{tag!.barcode}</b>{newBc ? ' (새로 연결)' : ' (이미 연결됨)'}</>}
+                {tag!.new_price > 0 && <> · 정가 <b>{num(tag!.new_price)}원</b></>}
+                {!!tag!.discount && <> · 할인 {num(tag!.discount)}원{tag!.sale_end ? ` (~${tag!.sale_end})` : ''}</>}
+              </div>
+              <button disabled={busy || !(tag!.new_price || it.cur_price)}
+                onClick={() => save(tag!.new_price || it.cur_price, (tag!.new_price || it.cur_price) === it.cur_price,
+                  tag!.discount || 0, tag!.sale_end || '')}
+                className="w-full bg-blue-700 text-white rounded-lg py-3 font-medium disabled:opacity-50">
+                💾 가격 DB에 등록 (상품번호{newBc ? '·바코드' : ''}·정가 {num(tag!.new_price || it.cur_price)}원)
+              </button>
+            </div>
+          )}
+          {tag && !tagOk && (
+            <div className="text-xs text-amber-800 bg-amber-50 rounded p-2">
+              ⚠️ 사진에서 읽은 상품번호({tag.product_no})가 이 상품({it.product_no})과 다릅니다 — 바코드는 연결하지 않습니다.
+            </div>
+          )}
           {!!it.cur_price && (
             <button disabled={busy} onClick={() => save(it.cur_price, true)}
               className="w-full bg-green-600 text-white rounded-lg py-3 font-medium disabled:opacity-50">

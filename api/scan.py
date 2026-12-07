@@ -34,7 +34,10 @@ def photo_code(req: PhotoReq, user: dict = Depends(require_login)):
     pno, bc = str(r.get('product_no') or ''), str(r.get('barcode') or '')
     if not (pno or bc):
         raise HTTPException(status_code=422, detail='사진에서 상품번호·바코드를 못 읽었습니다')
-    return {'code': pno or bc, 'product_no': pno, 'barcode': bc}
+    # 가격·바코드도 같이 넘긴다 — 화면이 '등록' 한 번으로 상품번호·매장 바코드·정가를 저장하게(12/7)
+    return {'code': pno or bc, 'product_no': pno, 'barcode': bc, 'name': str(r.get('tag_name') or r.get('name') or ''),
+            'new_price': int(r.get('new_price') or 0), 'discount': int(r.get('discount') or 0),
+            'sale_end': str(r.get('sale_end') or '')}
 
 
 class LinkReq(BaseModel):
