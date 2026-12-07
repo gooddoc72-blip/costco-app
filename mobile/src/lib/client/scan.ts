@@ -16,7 +16,9 @@ export type ScanItem =
     };
 export type ScanFound = Extract<ScanItem, { found: true }>;
 /** 가격표 사진을 AI가 읽은 값 (사진으로 읽기) */
-export interface TagRead { code: string; product_no: string; barcode: string; name: string; new_price: number; discount: number; sale_end: string }
+export interface TagRead { code: string; product_no: string; barcode: string; name: string; new_price: number; discount: number; sale_end: string;
+  /** 같은 사진에서 바코드 무늬로 읽은 값(화면이 붙인다) — 저장 때 이 바코드를 상품에 연결 */
+  scanned?: string }
 
 const B = '/api/scan';
 export const scan = {

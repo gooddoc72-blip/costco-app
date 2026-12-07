@@ -23,7 +23,7 @@ interface Props {
   /** 카메라를 켤 때 — 잠가 둔 스캔을 푼다 */
   onStart?: () => void;
   /** 사진 바코드 판독이 모두 실패했을 때 AI로 숫자를 읽는다 → 코드(없으면 '') */
-  onPhotoAi?: (f: File) => Promise<string>;
+  onPhotoAi?: (f: File, scanned?: string) => Promise<string>;
   /** 사진 여러 장 — 장마다 읽은 결과(못 읽으면 code '') */
   onCodes?: (r: { name: string; code: string }[]) => void;
 }
@@ -165,7 +165,23 @@ export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, on
   };
 
   /** 사진 한 장 → 코드('' = 못 읽음). 내장 인식기 → zxing(원본·90° 회전) → AI 순서 */
-  const decodeFile = async (f: File, quietAi = false): Promise<string> => {
+  /**
+   * 사진 여러 장일 땐 바코드 무늬를 읽어도 AI를 같이 돌린다 — 무늬엔 가격·상품번호가 없고,
+   * AI는 바코드 숫자를 자주 못 읽는다. 둘을 합쳐야 상품번호·바코드·정가가 한 번에 저장된다(12/7).
+   */
+  const decodeFile = async (f: File, quietAi = false, both = false): Promise<string> => {
+    const pat = await decodePattern(f);
+    if (pat && !(both && onPhotoAi)) return pat;
+    if (onPhotoAi) {
+      if (!quietAi) setErr('⏳ 바코드 무늬로는 못 읽어 AI로 숫자를 읽는 중…');
+      const code = await onPhotoAi(f, pat || undefined).catch(() => '');
+      if (!quietAi) setErr('');
+      if (code) return clean(code);
+    }
+    return pat;
+  };
+
+  const decodePattern = async (f: File): Promise<string> => {
     const url = URL.createObjectURL(f);
     try {
       const img = await new Promise<HTMLImageElement>((res, rej) => {
@@ -200,13 +216,6 @@ export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, on
           try { const r = reader.decodeFromCanvas(c); const v = clean(r.getText()); if (v) return v; } catch { /* 다음 */ }
         }
       }
-      // 마지막: AI가 가격표에서 상품번호·바코드 숫자를 글자로 읽는다(가격표 사진일 때)
-      if (onPhotoAi) {
-        if (!quietAi) setErr('⏳ 바코드 무늬로는 못 읽어 AI로 숫자를 읽는 중…');
-        const code = await onPhotoAi(f).catch(() => '');
-        if (!quietAi) setErr('');
-        if (code) return clean(code);
-      }
       return '';
     } finally {
       URL.revokeObjectURL(url);
@@ -219,16 +228,23 @@ export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, on
     setErr(''); setReading(true);
     try {
       if (files.length === 1 || !onCodes) {
-        const code = await decodeFile(files[0]);
+        const code = await decodeFile(files[0], false, !!onCodes);   // 한 장이어도 가격까지 읽는다
         if (code) emit(code);
         else setErr('사진에서 바코드를 못 읽었습니다 — 바코드만 크게, 흔들림 없이 다시 찍거나 번호를 직접 넣어 주세요.');
         return;
       }
-      const out: { name: string; code: string }[] = [];
-      for (let i = 0; i < files.length; i++) {
-        setErr(`⏳ 사진 ${i + 1}/${files.length} 읽는 중…`);
-        out.push({ name: files[i].name, code: await decodeFile(files[i], true).catch(() => '') });
-      }
+      // 3장씩 동시에 — 장마다 AI 판독(몇 초)이 붙어 30장을 하나씩 하면 너무 길다
+      const out: { name: string; code: string }[] = files.map(f => ({ name: f.name, code: '' }));
+      let done = 0, nx = 0;
+      const worker = async () => {
+        while (nx < files.length) {
+          const i = nx++;
+          out[i].code = await decodeFile(files[i], true, true).catch(() => '');
+          setErr(`⏳ 사진 ${++done}/${files.length} 읽는 중… (바코드 + 상품번호·가격)`);
+        }
+      };
+      setErr(`⏳ 사진 0/${files.length} 읽는 중…`);
+      await Promise.all([worker(), worker(), worker()]);
       const bad = out.filter(x => !x.code).length;
       setErr(bad ? `${files.length}장 중 ${bad}장은 바코드를 못 읽었습니다 — 아래 목록에서 확인하세요.` : '');
       onCodes(out);

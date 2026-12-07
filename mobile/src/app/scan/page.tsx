@@ -42,6 +42,9 @@ export default function ScanPage() {
   const [queue, setQueue] = useState<{ name: string; code: string }[]>([]);
   const [qi, setQi] = useState(0);
   const aiRead = useRef(new Map<string, TagRead>());     // 코드 → 가격표에서 AI가 읽은 바코드·가격
+  // 💾 모두 등록 — 사진 번호 → 결과('✅'·'⏭ 사유'·'❌ 오류')
+  const [bulk, setBulk] = useState<Record<number, string>>({});
+  const [bulkBusy, setBulkBusy] = useState('');
 
   useEffect(() => {
     call<{ username: string; is_admin: boolean }>('GET', '/api/stock/me').then(setMe).catch(() => {});
@@ -86,9 +89,57 @@ export default function ScanPage() {
     onCode(c);
   };
   const onCodes = (r: { name: string; code: string }[]) => {
-    setQueue(r);
+    setQueue(r); setBulk({});
     const first = r.findIndex(x => x.code);
     showQ(first < 0 ? 0 : first, r);
+  };
+
+  /**
+   * 📚 읽은 사진 전부 가격 DB에 등록. 카드의 파란 상자와 같은 저장을 한꺼번에 한다.
+   * 안전하게 건너뛰는 것: 못 읽음·정가 없음·DB에 없는 상품·상품번호 불일치·지난 매입가와 30% 넘게 차이
+   * (그런 건 카드에서 하나씩 확인해서 저장).
+   */
+  const saveAll = async () => {
+    const todo = queue.map((x, i) => ({ ...x, i })).filter(x => x.code && !bulk[x.i]?.startsWith('✅'));
+    if (!todo.length) return;
+    if (!confirm(`읽은 사진 ${todo.length}장을 가격 DB에 한꺼번에 등록할까요?
+상품번호가 다르거나 가격이 30% 넘게 바뀐 것은 건너뜁니다.`)) return;
+    let ok = 0, skip = 0, bad = 0;
+    for (let n = 0; n < todo.length; n++) {
+      const x = todo[n];
+      setBulkBusy(`${n + 1}/${todo.length}`);
+      let res = '';
+      try {
+        const tag = aiRead.current.get(x.code);
+        const it = await scan.lookup(x.code);
+        if (!it.found) res = '⏭ DB에 없음';
+        else if (tag && tag.scanned && (!tag.product_no || tag.product_no === it.product_no)
+                 && (!tag.new_price || (it.cur_price && Math.abs(tag.new_price - it.cur_price) / it.cur_price > 0.3))) {
+          await scan.link(tag.scanned, it.product_no).catch(() => null);
+          res = !tag.new_price ? '⏭ 정가 못 읽음(바코드만 연결)' : '⏭ 30% 넘게 차이(바코드만 연결)';
+        }
+        else if (!tag || !tag.new_price) res = '⏭ 정가 못 읽음';
+        else if (tag.product_no && tag.product_no !== it.product_no) res = '⏭ 상품번호 다름';
+        else if (it.cur_price && Math.abs(tag.new_price - it.cur_price) / it.cur_price > 0.3) res = '⏭ 30% 넘게 차이';
+        else {
+          const bc = tag.barcode && tag.barcode !== it.label_barcode ? tag.barcode : '';
+          const r = await scan.price({
+            code: tag.scanned || it.code, product_no: it.product_no, name: it.name, label_barcode: it.label_barcode || bc,
+            new_price: tag.new_price, final_price: tag.discount ? Math.max(0, tag.new_price - tag.discount) : tag.new_price,
+            discount: tag.discount || 0, sale_end: tag.sale_end || '',
+          });
+          const note = r.same || tag.new_price === it.cur_price ? '✅ 가격 같음' : `💰 ${num(it.cur_price)} → ${num(tag.new_price)}`;
+          addLog(it.code, it.name, note);
+          res = '✅';
+        }
+      } catch (e: any) { res = '❌ ' + (e.message || String(e)).slice(0, 40); }
+      if (res === '✅') ok++; else if (res.startsWith('⏭')) skip++; else bad++;
+      setBulk(b => ({ ...b, [x.i]: res }));
+    }
+    setBulkBusy('');
+    alert(`등록 ${ok}건 · 건너뜀 ${skip}건${bad ? ` · 오류 ${bad}건` : ''}
+건너뛴 사진(노란색)은 눌러서 카드에서 확인 후 저장하세요.`);
+    if (cur?.state === 'done') { shown.current = ''; onCode(cur.item.code); }   // 보고 있던 카드 새로 고침
   };
 
   const next = () => {
@@ -115,11 +166,15 @@ export default function ScanPage() {
         <div className="bg-white rounded-xl border border-gray-100 p-3">
           <BarcodeScanner onCode={onCode} paused={cur?.state === 'loading'} stopSignal={stopSig}
             onStart={() => { hold.current = false; }}
-            onPhotoAi={async f => {
-              const r = await scan.photoCode(f.name, await shrinkJpegB64(f));
-              if (r.code) aiRead.current.set(r.code, r);
+            onPhotoAi={async (f, scanned) => {
+              let r: TagRead;
+              try { r = await scan.photoCode(f.name, await shrinkJpegB64(f)); }
+              catch (e) { if (scanned) return scanned; throw e; }   // AI가 못 읽어도 무늬 바코드는 쓴다
+              // 상품번호로 찾고(가장 확실), 무늬 바코드는 저장 때 그 상품에 연결한다
+              const code = r.product_no || scanned || r.code;
+              if (code) aiRead.current.set(code, { ...r, scanned: scanned && scanned !== r.product_no ? scanned : '' });
               shown.current = '';   // 같은 상품을 다시 찍은 경우에도 새로 보여 준다
-              return r.code;
+              return code;
             }}
             onCodes={onCodes} />
         </div>
@@ -133,18 +188,30 @@ export default function ScanPage() {
                   className="border rounded px-2 py-1 disabled:opacity-30">◀ 이전</button>
                 <button onClick={() => showQ(Math.min(queue.length - 1, qi + 1))} disabled={qi >= queue.length - 1 || cur?.state === 'loading'}
                   className="bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-30">다음 ▶</button>
-                <button onClick={() => { setQueue([]); setQi(0); }} className="border rounded px-2 py-1 text-gray-500">닫기</button>
+                <button onClick={() => { setQueue([]); setQi(0); setBulk({}); }} className="border rounded px-2 py-1 text-gray-500">닫기</button>
               </span>
             </div>
             <div className="flex flex-wrap gap-1">
               {queue.map((x, i) => (
                 <button key={i} onClick={() => showQ(i)}
                   className={clsx('text-[11px] rounded-full px-2 py-0.5 border',
-                    i === qi ? 'bg-gray-900 text-white border-gray-900' : x.code ? 'bg-white' : 'bg-red-50 text-red-700 border-red-200')}>
-                  {i + 1}. {x.code || '못 읽음'}
+                    i === qi ? 'bg-gray-900 text-white border-gray-900'
+                      : !x.code ? 'bg-red-50 text-red-700 border-red-200'
+                      : bulk[i] === '✅' ? 'bg-green-50 text-green-800 border-green-300'
+                      : bulk[i]?.startsWith('⏭') ? 'bg-yellow-50 text-yellow-800 border-yellow-300'
+                      : bulk[i] ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white')}
+                  title={bulk[i] || ''}>
+                  {i + 1}. {x.code || '못 읽음'}{bulk[i] ? ` ${bulk[i] === '✅' ? '✅' : bulk[i].split(' ')[0]}` : ''}
                 </button>
               ))}
             </div>
+            {!!me?.is_admin && (
+              <button onClick={saveAll} disabled={!!bulkBusy || cur?.state === 'loading'}
+                className="w-full bg-blue-700 text-white rounded-lg py-2 text-sm disabled:opacity-50">
+                {bulkBusy ? `⏳ 등록 중… ${bulkBusy}` : `💾 전체 가격 DB에 등록 (${queue.filter((x, i) => x.code && bulk[i] !== '✅').length}장)`}
+              </button>
+            )}
+            {bulk[qi] && bulk[qi] !== '✅' && <div className="text-[11px] text-yellow-800">{qi + 1}번: {bulk[qi]} — 아래 카드에서 확인 후 저장하세요.</div>}
             {!queue[qi]?.code && <div className="text-[11px] text-red-700">{qi + 1}번 사진({queue[qi]?.name})은 바코드를 못 읽었습니다 — 번호를 위 칸에 직접 넣거나 다시 찍어 주세요.</div>}
           </div>
         )}
@@ -219,7 +286,7 @@ function FoundCard({ it, admin, onSaved, onPhotoStart, onPhotoEnd, onNext, tag }
     setBusy(true); setErr(''); setMsg('');
     try {
       const r = await scan.price({
-        code: it.code, product_no: it.product_no, name: it.name, label_barcode: it.label_barcode || newBc,
+        code: (tagOk && tag!.scanned) || it.code, product_no: it.product_no, name: it.name, label_barcode: it.label_barcode || newBc,
         new_price: newPrice, final_price: discount ? Math.max(0, newPrice - discount) : newPrice,
         discount, sale_end: saleEnd,
       });
@@ -292,6 +359,7 @@ function FoundCard({ it, admin, onSaved, onPhotoStart, onPhotoEnd, onNext, tag }
               <div className="text-xs text-blue-900">
                 🏷 가격표 사진에서 읽음 — 상품번호 <b>{it.product_no}</b>
                 {tag!.barcode && <> · 매장 바코드 <b>{tag!.barcode}</b>{newBc ? ' (새로 연결)' : ' (이미 연결됨)'}</>}
+                {tag!.scanned && !it.barcodes.includes(tag!.scanned) && tag!.scanned !== it.label_barcode && <> · 바코드 <b>{tag!.scanned}</b> (새로 연결)</>}
                 {tag!.new_price > 0 && <> · 정가 <b>{num(tag!.new_price)}원</b></>}
                 {!!tag!.discount && <> · 할인 {num(tag!.discount)}원{tag!.sale_end ? ` (~${tag!.sale_end})` : ''}</>}
               </div>
@@ -299,7 +367,7 @@ function FoundCard({ it, admin, onSaved, onPhotoStart, onPhotoEnd, onNext, tag }
                 onClick={() => save(tag!.new_price || it.cur_price, (tag!.new_price || it.cur_price) === it.cur_price,
                   tag!.discount || 0, tag!.sale_end || '')}
                 className="w-full bg-blue-700 text-white rounded-lg py-3 font-medium disabled:opacity-50">
-                💾 가격 DB에 등록 (상품번호{newBc ? '·바코드' : ''}·정가 {num(tag!.new_price || it.cur_price)}원)
+                💾 가격 DB에 등록 (상품번호{newBc || (tag!.scanned && !it.barcodes.includes(tag!.scanned)) ? '·바코드' : ''}·정가 {num(tag!.new_price || it.cur_price)}원)
               </button>
             </div>
           )}
