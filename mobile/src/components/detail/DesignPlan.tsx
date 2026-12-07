@@ -7,7 +7,7 @@
  * 고친 뒤 '상세설명 채우기'로 지금 등록 흐름의 상세설명 글에 넣는다 —
  * 또는 🖼 디자인 이미지(B단계)를 그려 등록 때 상세페이지로 쓴다(onDesign).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import Link from 'next/link';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
@@ -59,6 +59,12 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
   const [source, setSource] = useState(initSource || 'costco');
   const [mode, setMode] = useState<'quick' | 'agency'>('quick');
   const [kitId, setKitId] = useState('');
+  // 📦 포장 사진에서 읽은 즐기는 법·특징 → 사실표에 더한다
+  const [pkgSel, setPkgSel] = useState<number[]>([]);
+  const [pkgFacts, setPkgFacts] = useState<{ k: string; v: string; src: string }[]>([]);
+  const [pkgBusy, setPkgBusy] = useState('');
+  const [visBusy, setVisBusy] = useState<number | null>(null);
+  const thumbs = useMemo(() => input.photos.map(f => URL.createObjectURL(f)), [input.photos]);
   const [extra, setExtra] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -133,7 +139,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
         name: input.name, volume: input.volume, brand: input.brand, manufacturer: input.manufacturer,
         cat_full: input.cat_full, sale_price: input.sale, delivery: input.delivery,
         spec_rows: input.rows.filter(([k, v]) => k.trim() && v.trim()), source, extra,
-        extra_facts: input.extra_facts, mode, kit_id: kitId,
+        extra_facts: [...(input.extra_facts || []), ...pkgFacts.filter(x => x.v.trim())], mode, kit_id: kitId,
       });
       const r = await waitJob<PlanResult>(job, setBusy);
       setRes(r); setPlan(r.plan); setChecks(r.checks);
@@ -162,14 +168,42 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     } catch (e) { setErr((e as Error).message); }
   }
 
+  async function readPkg() {
+    if (!pkgSel.length) return;
+    setPkgBusy('사진 올리는 중…'); setErr('');
+    try {
+      const imgs = await Promise.all(pkgSel.map(async (n, j) => ({ name: `pkg${j}.jpg`, content_b64: await shrinkJpegB64(input.photos[n], 1600) })));
+      const { job } = await ddesign.pkg(imgs);
+      const r = await waitJob<{ facts: { k: string; v: string; src: string }[]; errors: string[] }>(job, setPkgBusy);
+      setPkgFacts(r.facts);
+      if (r.errors.length) setErr('일부 사진을 못 읽었습니다: ' + r.errors.join(' · '));
+    } catch (e) { setErr('포장 사진: ' + (e as Error).message); }
+    finally { setPkgBusy(''); }
+  }
+
+  async function fillVisual(i: number) {
+    const s = plan?.sections[i];
+    if (!plan || !s) return;
+    setVisBusy(i); setErr('');
+    try {
+      const r = await ddesign.visual({ name: input.name, type: s.type, title: s.title,
+        body: [s.body, ...s.items].filter(x => x && x.trim()).join('\n'), tone: plan.tone, ref: s.ref != null });
+      setSec(i, { visual: r.visual });
+    } catch (e) { setErr('연출 지시: ' + (e as Error).message); }
+    finally { setVisBusy(null); }
+  }
+
   async function makeScene(i: number) {
     const s = plan?.sections[i];
     if (!plan || !s || !input.photo) return;
     const say = (m: string) => setSceneBusy(b => ({ ...b, [i]: m }));
     say('사진 올리는 중…'); setErr('');
     try {
+      const refFile = s.ref != null ? input.photos[s.ref] : undefined;
       const { job } = await ddesign.scene({ name: 'p0.jpg', content_b64: await shrinkJpegB64(input.photo, 1024) },
-        input.name, s.visual || s.title, plan.tone);
+        input.name, s.visual || s.title, plan.tone,
+        [s.title, s.body, ...s.items].filter(x => x && x.trim()).join(' / '),
+        refFile ? { name: 'ref.jpg', content_b64: await shrinkJpegB64(refFile, 1024) } : null);
       const r = await waitJob<{ jpeg: string }>(job, say);
       setSec(i, { image: r.jpeg });
     } catch (e) { setErr('연출사진: ' + (e as Error).message); }
@@ -227,6 +261,37 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
             </select>
           </label>
         </div>
+        {input.photos.length > 1 && (
+          <div className="border border-dashed border-violet-200 rounded p-2 space-y-1">
+            <div className="text-xs font-semibold">📦 포장 사진에서 즐기는 법·특징 읽기 <span className="font-normal text-gray-500">(선택 · 뒷면·옆면 사진을 고르세요, 장당 AI 1회)</span></div>
+            <div className="flex gap-1 overflow-x-auto">
+              {thumbs.map((u, n) => n > 0 && (
+                <button key={n} onClick={() => setPkgSel(a => a.includes(n) ? a.filter(x => x !== n) : [...a, n].slice(0, 4))}
+                  className={clsx('relative shrink-0 rounded border-2', pkgSel.includes(n) ? 'border-violet-600' : 'border-transparent opacity-70')}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={u} alt="" className="w-14 h-14 object-cover rounded" />
+                  <span className="absolute top-0 left-0 text-[10px] bg-black/60 text-white px-1 rounded-br">{n + 1}</span>
+                </button>
+              ))}
+            </div>
+            <button onClick={readPkg} disabled={!pkgSel.length || !!pkgBusy || disabled}
+              className="w-full text-xs border border-violet-400 text-violet-800 rounded py-1.5 disabled:opacity-40">
+              {pkgBusy ? `⏳ ${pkgBusy}` : `📖 고른 사진 ${pkgSel.length}장 읽기`}
+            </button>
+            {!!pkgFacts.length && (
+              <div className="space-y-0.5">
+                <div className="text-[11px] text-gray-500">아래 내용이 사실표에 더해집니다 — 틀린 글자는 고치고, 필요 없는 줄은 ✕. 그다음 기획안을 만드세요.</div>
+                {pkgFacts.map((x, j) => (
+                  <div key={j} className="flex gap-1">
+                    <input value={x.k} onChange={e => setPkgFacts(a => a.map((y, m) => m === j ? { ...y, k: e.target.value } : y))} className="w-20 shrink-0 border rounded px-1 py-0.5 text-xs" />
+                    <input value={x.v} onChange={e => setPkgFacts(a => a.map((y, m) => m === j ? { ...y, v: e.target.value } : y))} className="flex-1 border rounded px-1 py-0.5 text-xs" />
+                    <button onClick={() => setPkgFacts(a => a.filter((_, m) => m !== j))} className="text-xs text-gray-400 px-1">✕</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <button onClick={make} disabled={disabled || !!busy || !input.photo || !input.name.trim()}
           className="w-full bg-violet-600 text-white rounded-lg py-2 text-sm disabled:opacity-40">
           {busy ? `⏳ ${busy}` : plan ? '🔄 기획안 다시 만들기' : '✨ 기획안 만들기'}
@@ -306,6 +371,21 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                 </div>
                 {SCENE_TYPES.includes(s.type) && (
                   <div className="space-y-1">
+                    <div className="flex gap-1">
+                      <button onClick={() => fillVisual(i)} disabled={visBusy != null || disabled}
+                        className="flex-1 text-xs border border-violet-300 text-violet-800 rounded py-1 disabled:opacity-40">
+                        {visBusy === i ? '⏳ 쓰는 중…' : '✨ 본문으로 연출 지시 채우기'}
+                      </button>
+                      {input.photos.length > 1 && (
+                        <select value={s.ref ?? ''} onChange={e => setSec(i, { ref: e.target.value === '' ? undefined : Number(e.target.value) })}
+                          className="text-xs border rounded px-1" title="포장의 사용법 그림 같은 사진을 함께 보내 장면을 따라 만들게 합니다">
+                          <option value="">참고 사진 없음</option>
+                          {input.photos.map((_, n) => n > 0 && <option key={n} value={n}>참고: 사진 {n + 1}</option>)}
+                        </select>
+                      )}
+                    </div>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {s.ref != null && thumbs[s.ref] && <img src={thumbs[s.ref]} alt="참고" className="h-16 rounded border" />}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     {s.image && <img src={s.image} alt="연출사진" className="w-full rounded border" />}
                     <div className="flex gap-1">
@@ -315,7 +395,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                       </button>
                       {s.image && <button onClick={() => setSec(i, { image: undefined })} className="text-xs border rounded px-2">🗑 빼기</button>}
                     </div>
-                    <div className="text-[10px] text-gray-500">대표 사진 속 상품을 &apos;사진 연출 지시&apos; 장면에 넣습니다 · 1장 약 55원 ·
+                    <div className="text-[10px] text-gray-500">대표 사진 속 상품을 &apos;사진 연출 지시&apos; 장면에 넣습니다(제목·본문도 함께 보냄) · 1장 약 55원 ·
                       이미지 아래에 &apos;연출 이미지&apos;가 표시됩니다. 포장 글자·모양이 실제와 다르면 다시 만들거나 빼세요.</div>
                   </div>
                 )}

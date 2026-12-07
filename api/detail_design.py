@@ -82,6 +82,8 @@ class SceneReq(BaseModel):
     name: str
     visual: str = ""                   # 섹션의 '사진 연출 지시'
     tone: str = ""
+    context: str = ""                  # 섹션 제목·본문(장면의 근거)
+    ref: Optional[dict] = None         # 참고 사진(포장 사용법 그림 등)
 
 
 @router.post("/scene")
@@ -89,16 +91,62 @@ def scene(req: SceneReq, user: dict = Depends(require_login)):
     """🪄 연출사진 1장 (Gemini 이미지, 약 55원) — 백그라운드 작업."""
     from api.naver_reg import _start, _bytes, Img
     b, mt = _bytes(Img(**req.image))
+    ref = _bytes(Img(**req.ref)) if req.ref else None
     u = user["username"]
 
     def fn(log):
         import ai_service
         ai_service.set_current_user(u)          # 새 스레드 — AI 사용량 귀속
         try:
-            return dd.make_scene(u, b, mt, req.name, req.visual, req.tone, log=log)
+            return dd.make_scene(u, b, mt, req.name, req.visual, req.tone, log=log,
+                                 context=req.context, ref=ref)
         except ValueError as e:
             raise RuntimeError(str(e))
     return _start(user, 'scene', fn)
+
+
+class VisualReq(BaseModel):
+    name: str
+    type: str = ""
+    title: str = ""
+    body: str = ""
+    tone: str = ""
+    ref: bool = False
+
+
+@router.post("/visual")
+def visual(req: VisualReq, user: dict = Depends(require_login)):
+    """✨ 섹션 본문 → '사진 연출 지시' 예시 문장 (글 AI 1회)."""
+    import ai_service
+    ai_service.set_current_user(user["username"])
+    try:
+        return {'visual': dd.suggest_visual(user["username"], req.name, req.type, req.title, req.body,
+                                            req.tone, 'ref' if req.ref else '')}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class PackageReq(BaseModel):
+    images: List[dict]                 # 포장 뒷면·옆면 사진 (최대 4장)
+
+
+@router.post("/package")
+def package(req: PackageReq, user: dict = Depends(require_login)):
+    """📦 포장 사진 → 즐기는 법·특징 사실 행 (사진마다 비전 AI 1회) — 백그라운드 작업."""
+    from api.naver_reg import _start, _bytes, Img
+    if not req.images:
+        raise HTTPException(status_code=400, detail='포장 사진을 골라 주세요')
+    imgs = [_bytes(Img(**x)) for x in req.images[:4]]
+    u = user["username"]
+
+    def fn(log):
+        import ai_service
+        ai_service.set_current_user(u)
+        try:
+            return dd.read_package(u, imgs, log=log)
+        except ValueError as e:
+            raise RuntimeError(str(e))
+    return _start(user, 'package', fn)
 
 
 class UploadReq(BaseModel):

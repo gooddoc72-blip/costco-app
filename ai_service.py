@@ -550,7 +550,8 @@ GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image"     # 12/6 시험 호출: 1장 7.2
 
 
 def gemini_image(api_key, prompt, image_bytes=None, media_type='image/jpeg', *,
-                 model=GEMINI_IMAGE_MODEL, aspect='4:3', timeout=120, feature='detail_img'):
+                 model=GEMINI_IMAGE_MODEL, aspect='4:3', timeout=120, feature='detail_img',
+                 extra_images=None):
     """Gemini 이미지 생성(참고 사진 1장 + 지시문) → (bytes, mime, err).
     _gemini_post는 글자만 꺼내므로 따로 둔다. 사용량은 같은 장부(ai_usage_log)에 적는다."""
     _blocked = _usage_gate()
@@ -560,6 +561,8 @@ def gemini_image(api_key, prompt, image_bytes=None, media_type='image/jpeg', *,
     if image_bytes:
         parts.append({"inline_data": {"mime_type": media_type or 'image/jpeg',
                                       "data": base64.b64encode(image_bytes).decode()}})
+    for _b, _mt in (extra_images or [])[:2]:      # 참고 사진(포장 사용법 그림 등)
+        parts.append({"inline_data": {"mime_type": _mt or 'image/jpeg', "data": base64.b64encode(_b).decode()}})
     body = {"contents": [{"parts": parts}],
             "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect}}}
     last = None

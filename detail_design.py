@@ -445,17 +445,82 @@ TONE_MOOD = {
 }
 
 
-def scene_prompt(cfg, name, visual, tone=''):
+def scene_prompt(cfg, name, visual, tone='', context='', has_ref=False):
     L = cfg['layers']
     return '\n'.join(x for x in [
         L.get('scene') or DEFAULT_CFG['layers']['scene'],
         f"상품: {_clip(name, 80)}",
         f"장면: {_clip(visual, 200) or '이 상품을 실제로 쓰는 자연스러운 생활 장면'}",
+        f"이 사진이 들어갈 상세페이지 내용(장면의 근거): {_clip(context, 300)}" if str(context or '').strip() else '',
+        ('두 번째 사진은 포장에 인쇄된 사용법·특징 그림이다. 그 내용(순서·재료·사용 상황)을 실제 사진 장면으로 다시 연출한다. '
+         '포장의 그림·글자를 그대로 베껴 넣지 않는다. 상품 모양과 포장은 첫 번째 사진을 따른다.') if has_ref else '',
         f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
     ] if x)
 
 
-def make_scene(username, img, mt, name, visual, tone='', log=None):
+VISUAL_SYS = """너는 상세페이지 사진 연출가다. 섹션 내용을 보고 AI 이미지 생성기에 줄 '사진 연출 지시'를 한국어 한두 문장(100자 이내)으로 쓴다.
+넣을 것: 장소, 시간·빛, 상품을 둔 자리, 곁들일 소품(내용에 나온 것 위주), 분위기. 사람은 얼굴 없이 손만.
+넣지 말 것: 사진 속 글자·문구, 상품 모양·포장 묘사(실제와 달라진다), 효능 연출.
+출력: 연출 지시 문장만. 따옴표·설명 없이."""
+
+
+def suggest_visual(username, name, stype, title, body, tone='', ref_note=''):
+    """섹션 제목·본문 → '사진 연출 지시' 예시 문장(글 AI 1회, 약 1원)."""
+    import ai_service
+    from photo_register_service import _keys
+    _s0, ak, gk = _keys(username)
+    if not (ak or gk):
+        raise ValueError('AI 키가 없습니다')
+    user = '\n'.join(x for x in [
+        f"상품: {_clip(name, 80)}", f"섹션 종류: {SECTION_TYPES.get(stype, stype)}",
+        f"제목: {_clip(title, 60)}", f"본문: {_clip(body, 400)}",
+        f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
+        '참고 사진(포장의 사용법 그림)을 함께 쓴다 — 그 순서를 실제 장면으로.' if ref_note else '',
+    ] if x)
+    txt, err, _p = ai_service.ai_complete(VISUAL_SYS, user, gemini_key=gk, anthropic_key=ak,
+                                          max_tokens=300, feature='detail')
+    v = re.sub(r'\s+', ' ', str(txt or '')).strip().strip('"\'“”')
+    if not v:
+        raise ValueError(f'연출 지시를 만들지 못했습니다: {err or "응답 없음"}')
+    return v[:200]
+
+
+PKG_SYS = """너는 상품 포장 사진에 인쇄된 글을 읽어 상세페이지용 사실을 뽑는다.
+뽑을 것: 즐기는 법·사용법(단계별, '사용법 1' '사용법 2'…), 특징·원료 강조 문구, 맛·향·식감 설명, 활용 팁, 구성.
+빼는 것: 영양정보 표·원재료명·보관방법·주의사항·제조사·바코드(한글표시사항으로 따로 받는다), 영어 문구의 단순 반복.
+규칙: 사진에 인쇄된 내용만. 해석·효능·과장을 더하지 않는다. 글자가 안 보이면 쓰지 않는다. v는 80자 이내.
+[출력 — 이 JSON만] {"facts": [{"k": "사용법 1", "v": "얼음컵을 준비한다"}, {"k": "특징", "v": "..."}]}"""
+
+
+def read_package(username, images, log=None):
+    """포장 사진들(뒷면·옆면) → 사실표 추가 행 [{k, v, src:'포장 사진 n'}]. 사진마다 비전 AI 1회."""
+    import ai_service
+    from photo_register_service import _keys
+    log = log or (lambda m: None)
+    _s0, ak, gk = _keys(username)
+    if not (ak or gk):
+        raise ValueError('AI 키가 없습니다')
+    out, errs = [], []
+    for n, (b, mt) in enumerate(images[:4], 1):
+        log(f'포장 사진 읽는 중… {n}/{min(len(images), 4)}')
+        txt, err, _p = ai_service.ai_vision(PKG_SYS, '이 포장 사진에서 상세페이지에 쓸 사실을 뽑아라. JSON만.', b, mt,
+                                            gemini_key=gk, anthropic_key=ak, max_tokens=1500, max_edge=1600,
+                                            feature='detail')
+        r = ai_service._extract_json(txt, where='detail_package') if txt else None
+        if not isinstance(r, dict):
+            errs.append(f'{n}번: {err or "읽지 못함"}')
+            continue
+        for x in (r.get('facts') or [])[:15]:
+            if isinstance(x, dict) and _s(x.get('v')):
+                k, v = _clip(x.get('k'), 30) or '포장 문구', _clip(x.get('v'), 120)
+                if not any(o['v'] == v for o in out):
+                    out.append({'k': k, 'v': v, 'src': f'포장 사진 {n}'})
+    if not out and errs:
+        raise ValueError('포장 사진을 읽지 못했습니다 — ' + ' · '.join(errs))
+    return {'facts': out[:30], 'errors': errs}
+
+
+def make_scene(username, img, mt, name, visual, tone='', log=None, context='', ref=None):
     """제품 사진 → AI 연출사진(JPEG). 반환 {jpeg: data URL, w, h, model}. 실패면 ValueError."""
     import ai_service
     from photo_register_service import _keys
@@ -463,9 +528,10 @@ def make_scene(username, img, mt, name, visual, tone='', log=None):
     _s0, _ak, gk = _keys(username)
     if not gk:
         raise ValueError('Gemini 키가 없습니다 — 연출사진은 Gemini로만 만듭니다(관리자 공용 키 확인)')
-    prompt = scene_prompt(get_cfg(), name, visual, tone)
+    prompt = scene_prompt(get_cfg(), name, visual, tone, context, has_ref=bool(ref))
     log('연출사진 만드는 중… (AI, 10~30초)')
-    data, mime, err = ai_service.gemini_image(gk, prompt, img, mt, feature='detail_img')
+    data, mime, err = ai_service.gemini_image(gk, prompt, img, mt, feature='detail_img',
+                                              extra_images=[ref] if ref else None)
     if not data:
         raise ValueError(f'연출사진 생성 실패: {err}')
     # 화면으로 넘길 크기 줄이기(PNG 1~3MB → 긴 변 1200px JPEG)
