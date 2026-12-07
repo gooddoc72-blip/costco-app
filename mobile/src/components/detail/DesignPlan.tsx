@@ -29,7 +29,9 @@ export interface DesignHook { count: number; make: (onMsg: (m: string) => void) 
 
 const inp = 'w-full border border-gray-200 rounded px-2 py-1 text-xs';
 /** 🪄 AI 연출사진을 넣을 수 있는 섹션 — 실제 제품 사진 자리(hero·photo·size)와 표·안내(spec·notice·costco)는 뺀다 */
-const SCENE_TYPES = ['lifestyle', 'howto', 'empathy', 'features', 'problem', 'story'];
+const SCENE_TYPES = ['lifestyle', 'howto', 'recipe', 'empathy', 'features', 'problem', 'story'];
+/** 🍳 단계(items)마다 이미지를 만들 수 있는 섹션 */
+const STEP_TYPES = ['howto', 'recipe'];
 
 const ROLE_IC: Record<string, string> = { '리서처': '🔎', '기획·카피': '✍️', '검수': '🧐', '수정': '🔧' };
 function MeetingLine({ m }: { m: Meeting }) {
@@ -248,6 +250,49 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     finally { setSceneBusy(b => { const x = { ...b }; delete x[i]; return x; }); }
   }
 
+  /** 🍳 단계마다 연출사진 1장(장당 약 55원) — 붙인 사진(포장 조리법 면)이 있으면 그 순서를 따른다 */
+  async function makeSteps(i: number) {
+    const s = plan?.sections[i];
+    if (!plan || !s || !input.photo) return;
+    const st = s.items.map(x => x.trim()).filter(Boolean);
+    if (!st.length) { setErr('단계(항목)를 먼저 한 줄씩 적으세요'); return; }
+    if (!confirm(`단계 ${st.length}개마다 이미지를 만들까요?\n약 ${st.length * 55}원 · 장당 10~30초 걸립니다.`)) return;
+    const say = (m: string) => setSceneBusy(b => ({ ...b, [i]: m }));
+    say('사진 올리는 중…'); setErr('');
+    try {
+      const { job } = await ddesign.steps({ name: 'p0.jpg', content_b64: await shrinkJpegB64(input.photo, 1024) },
+        input.name, st, s.title, plan.tone, await refImg(s));
+      const r = await waitJob<{ steps: string[]; errors: string[] }>(job, say);
+      setSec(i, { steps: r.steps });
+      if (r.errors.length) setErr('일부 단계 이미지 실패: ' + r.errors.join(' · '));
+    } catch (e) { setErr('단계 이미지: ' + (e as Error).message); }
+    finally { setSceneBusy(b => { const x = { ...b }; delete x[i]; return x; }); }
+  }
+
+  /** 🍳 레시피(식품)·활용법 추천 → recipe 섹션으로 더한다(지울 것은 지우면 된다) */
+  const [usesBusy, setUsesBusy] = useState('');
+  async function suggestUses() {
+    if (!plan || !res) return;
+    setUsesBusy('시작…'); setErr('');
+    try {
+      const facts = res.facts.map(f => `${f.k}: ${f.v}`);
+      const { job } = await ddesign.uses(input.name, res.cat_key, facts, 2);
+      const r = await waitJob<{ ideas: { title: string; body: string; items: string[]; visual: string }[] }>(job, setUsesBusy);
+      setPlan(x => {
+        if (!x) return x;
+        const add = r.ideas.map(d => ({ type: 'recipe', title: d.title, body: d.body, items: d.items,
+          overlay: '', visual: d.visual, facts: [] as string[] }));
+        // 조리법(howto) 바로 뒤, 없으면 증명(photo·size·spec) 앞에 넣는다
+        const a = [...x.sections];
+        let at = a.findIndex(z => z.type === 'howto');
+        at = at >= 0 ? at + 1 : (() => { const k = a.findIndex(z => ['photo', 'size', 'spec', 'costco', 'notice'].includes(z.type)); return k >= 0 ? k : a.length; })();
+        a.splice(at, 0, ...add);
+        return { ...x, sections: a };
+      });
+    } catch (e) { setErr('레시피·활용법: ' + (e as Error).message); }
+    finally { setUsesBusy(''); }
+  }
+
   const set = (p: Partial<Plan>) => setPlan(x => x && { ...x, ...p });
   const setSec = (i: number, p: Partial<Section>) =>
     setPlan(x => x && { ...x, sections: x.sections.map((s, j) => j === i ? { ...s, ...p } : s) });
@@ -456,9 +501,38 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                       이미지 아래에 &apos;연출 이미지&apos;가 표시됩니다. 포장 글자·모양이 실제와 다르면 다시 만들거나 빼세요.</div>
                   </div>
                 )}
+                {STEP_TYPES.includes(s.type) && (
+                  <div className="space-y-1 border-t border-dashed pt-1">
+                    {!!s.steps?.some(Boolean) && (
+                      <div className="grid grid-cols-3 gap-1">
+                        {s.steps.map((u, n) => u ? (
+                          <div key={n} className="relative">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={u} alt={`${n + 1}단계`} className="w-full rounded border" />
+                            <span className="absolute top-0.5 left-0.5 text-[10px] bg-black/60 text-white rounded px-1">{n + 1}</span>
+                          </div>
+                        ) : <div key={n} className="text-[10px] text-gray-400 border rounded flex items-center justify-center">{n + 1} 없음</div>)}
+                      </div>
+                    )}
+                    <div className="flex gap-1">
+                      <button onClick={() => makeSteps(i)} disabled={!!sceneBusy[i] || !input.photo || disabled || !s.items.some(x => x.trim())}
+                        className="flex-1 text-xs bg-orange-600 text-white rounded py-1.5 disabled:opacity-40">
+                        {sceneBusy[i] ? `⏳ ${sceneBusy[i]}` : `🍳 단계별 이미지 ${s.steps?.some(Boolean) ? '다시 ' : ''}만들기 (${s.items.filter(x => x.trim()).length}장 · 약 ${s.items.filter(x => x.trim()).length * 55}원)`}
+                      </button>
+                      {s.steps?.some(Boolean) && <button onClick={() => setSec(i, { steps: undefined })} className="text-xs border rounded px-2">🗑 빼기</button>}
+                    </div>
+                    <div className="text-[10px] text-gray-500">단계 칸마다 그 장면 사진이 들어갑니다. 📷 붙인 사진(포장의 조리법 면)이 있으면 그 순서·도구를 따릅니다.
+                      단계 글을 바꾸면 다시 만드세요.</div>
+                  </div>
+                )}
                 {!!s.facts.length && <div className="text-[10px] text-gray-400">근거: {s.facts.join(', ')}</div>}
               </div>
             ))}
+            <button onClick={suggestUses} disabled={!!usesBusy || disabled || !res}
+              className="w-full text-xs border border-orange-300 text-orange-800 bg-orange-50 rounded py-1.5 disabled:opacity-40"
+              title="식품은 이 상품으로 만드는 레시피, 그 외는 활용법 2개를 섹션으로 더합니다 · 글 AI 1회">
+              {usesBusy ? `⏳ ${usesBusy}` : res?.cat_key === 'food' ? '🍳 레시피 추천 받아 섹션 더하기' : '💡 활용법 추천 받아 섹션 더하기'}
+            </button>
             <select value="" onChange={e => e.target.value && add(e.target.value)} className={inp}>
               <option value="">+ 섹션 추가</option>
               {Object.entries(meta?.sections || {}).map(([k, v]) => <option key={k} value={k}>{k} — {v}</option>)}

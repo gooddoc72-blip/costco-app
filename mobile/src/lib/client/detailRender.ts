@@ -266,7 +266,7 @@ class G {
 }
 
 // ── 섹션 블록 ──
-interface RC { plan: Plan; pics: Pic[]; next: () => Pic | undefined; scene: (s: Section) => Pic | undefined }
+interface RC { plan: Plan; pics: Pic[]; next: () => Pic | undefined; scene: (s: Section) => Pic | undefined; step: (u?: string) => Pic | undefined }
 
 /** 섹션 머리: (이미지 위 문구 → 작은 알약) · 제목 · 본문 */
 function head(g: G, s: Section, opt: { body?: boolean } = {}) {
@@ -285,6 +285,21 @@ function sceneImg(g: G, s: Section, rc: RC) {
   g.text('연출 이미지', { size: SIZE.small, color: g.t.sub, align: 'center' });
 }
 const items = (s: Section) => s.items.map(i => i.trim()).filter(Boolean);
+/** STEP 칸 — 🍳 단계 이미지(steps[i])가 있으면 칸 안 위쪽에 넣는다 */
+function stepBoxes(g: G, s: Section, rc: RC) {
+  const t = g.t;
+  g.space(48);
+  items(s).forEach((it, i) => {
+    if (i) g.space(20);
+    const p = rc.step(s.steps?.[i]);
+    g.box(PAD, CW, 32, t.card, () => {
+      if (p) { g.pic(p, CW - 72, 520, t.radius, PAD + 36, CW - 72); g.space(20); }
+      g.text(`STEP ${i + 1}`, { size: SIZE.small, weight: 800, color: t.accent, x: PAD + 36, w: CW - 72 });
+      g.space(8);
+      g.text(it, { size: SIZE.item, color: t.fg, x: PAD + 36, w: CW - 72, lh: 1.5 });
+    }, t.line);
+  });
+}
 function split2(it: string): [string, string] {
   const m = it.match(/^(.{1,40}?)\s*(?:—|–|:|：|\s-\s)\s*(.+)$/);
   return m ? [m[1].trim(), m[2].trim()] : [it, ''];
@@ -415,18 +430,19 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     return true;
   },
   howto(g, s, rc) {
-    const t = g.t;
     head(g, s);
     sceneImg(g, s, rc);
-    g.space(48);
-    items(s).forEach((it, i) => {
-      if (i) g.space(20);
-      g.box(PAD, CW, 32, t.card, () => {
-        g.text(`STEP ${i + 1}`, { size: SIZE.small, weight: 800, color: t.accent, x: PAD + 36, w: CW - 72 });
-        g.space(8);
-        g.text(it, { size: SIZE.item, color: t.fg, x: PAD + 36, w: CW - 72, lh: 1.5 });
-      }, t.line);
-    });
+    stepBoxes(g, s, rc);
+    return true;
+  },
+  recipe(g, s, rc) {                     // 🍳 활용 레시피·활용법 — 단계별 이미지가 있으면 단계 칸마다 넣는다
+    const t = g.t;
+    head(g, { ...s, overlay: s.overlay || '추천 활용법' });
+    sceneImg(g, s, rc);
+    stepBoxes(g, s, rc);
+    g.space(20);
+    g.text('참고용 활용 예시입니다' + ((s.steps || []).some(Boolean) || rc.scene(s) ? ' · 연출 이미지' : ''),
+      { size: SIZE.small, color: t.sub, align: 'center' });
     return true;
   },
   size(g, s, rc) {
@@ -516,8 +532,9 @@ export async function renderDesign(plan: Plan, pics: Pic[], opt: { tone?: string
   let pi = 0;
   const scenes = new Map<string, Pic>();
   for (const s of plan.sections) if (s.image && !scenes.has(s.image)) scenes.set(s.image, await urlPic(s.image));
+  for (const s of plan.sections) for (const u of s.steps || []) if (u && !scenes.has(u)) scenes.set(u, await urlPic(u));
   const rc: RC = {
-    plan, pics, scene: s => (s.image ? scenes.get(s.image) : undefined),
+    plan, pics, scene: s => (s.image ? scenes.get(s.image) : undefined), step: u => (u ? scenes.get(u) : undefined),
     next: () => pics.length ? pics[pics.length > 1 ? 1 + (pi++ % (pics.length - 1)) : 0] : undefined,
   };
   const scratch = document.createElement('canvas').getContext('2d')!;
@@ -567,6 +584,9 @@ export function designText(plan: Plan): string {
     } else if (s.type === 'features' || s.type === 'empathy' || s.type === 'fit') {
       const it = s.items.map(x => x.trim()).filter(Boolean);
       if (it.length) out.push([s.title.trim(), ...it.map(x => `· ${x}`)].filter(Boolean).join('\n'));
+    } else if (s.type === 'recipe') {
+      const it = s.items.map(x => x.trim()).filter(Boolean);
+      if (it.length) out.push([s.title.trim(), s.body.trim(), ...it.map((x, i) => `${i + 1}. ${x}`)].filter(Boolean).join('\n'));
     }
   }
   return out.join('\n\n');

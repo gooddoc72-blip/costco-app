@@ -13,6 +13,7 @@ export interface Section {
   image?: string;          // 🪄 AI 연출사진(data URL, lifestyle) — 화면에만 있고 검사·글로 보낼 때는 뺀다
   ref?: number;            // 연출사진 참고 사진(제품 사진 번호, 예: 포장 사용법 면) — 화면에만
   refData?: string;        // 📷 이 섹션에 따로 붙인 사진(data URL) — 글 읽기·연출 참고용, 화면에만
+  steps?: string[];        // 🍳 단계(items)별 AI 이미지(data URL, ''=없음) — 화면에만
 }
 export interface Plan {
   tone: string; target: string; headline: string; headline_alts: string[]; subcopy: string;
@@ -64,7 +65,7 @@ export interface PlanReq {
 
 const B = '/api/nreg/design';
 /** 연출사진(수 MB)은 검사·글 만들기에 필요 없다 — 보낼 때 뺀다 */
-const lean = (p: Plan): Plan => ({ ...p, sections: p.sections.map(({ image: _i, ref: _r, refData: _d, ...s }) => s) });
+const lean = (p: Plan): Plan => ({ ...p, sections: p.sections.map(({ image: _i, ref: _r, refData: _d, steps: _st, ...s }) => s) });
 export const ddesign = {
   /** 🖼 디자인 이미지 1장(860px JPEG) → 네이버 이미지 주소. 등록 직전에 한 장씩. */
   upload: (jpeg_b64: string, i: number) =>
@@ -98,6 +99,12 @@ export const ddesign = {
   /** 📷 섹션 사진 → 그 섹션 글 + 사실표 행 (작업) */
   sectionRead: (image: Img, name: string, type: string) =>
     call<{ job: string }>('POST', `${B}/section-read`, { image, name, type }),
+  /** 🍳 레시피(식품)·활용법 아이디어 — 작업. 결과 {ideas: [{title, body, items, visual}]} */
+  uses: (name: string, cat: string, facts: string[], count = 3) =>
+    call<{ job: string }>('POST', `${B}/uses`, { name, cat, facts, count }),
+  /** 🍳 단계마다 연출사진(장당 약 55원) — 작업. 결과 {steps: dataURL[], errors} */
+  steps: (image: Img, name: string, steps: string[], title: string, tone: string, ref: Img | null = null) =>
+    call<{ job: string }>('POST', `${B}/steps`, { image, name, steps, title, tone, ref }),
   prompts: () => call<{ cfg: PromptCfg; default: PromptCfg; history: { version: number; at: string; by: string }[] }>('GET', `${B}/prompts`),
   save: (layers: PromptLayers, banned: string[]) => call<{ cfg: PromptCfg }>('POST', `${B}/prompts`, { layers, banned }),
   rollback: (v: number) => call<{ cfg: PromptCfg }>('POST', `${B}/prompts/rollback/${v}`),

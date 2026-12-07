@@ -210,6 +210,57 @@ def section_read(req: SectionReadReq, user: dict = Depends(require_login)):
     return _start(user, 'section', fn)
 
 
+class UsesReq(BaseModel):
+    name: str
+    cat: str = ""                      # 기획안의 cat_key (food면 레시피, 그 외 활용법)
+    facts: List[str] = []
+    count: int = 3
+
+
+@router.post("/uses")
+def uses(req: UsesReq, user: dict = Depends(require_login)):
+    """🍳 레시피(식품)·활용법 아이디어 — 글 AI 1회(몇 원) — 백그라운드 작업."""
+    from api.naver_reg import _start
+    u = user["username"]
+
+    def fn(log):
+        import ai_service
+        ai_service.set_current_user(u)
+        log('레시피·활용법 만드는 중… (AI)')
+        try:
+            return dd.suggest_uses(u, req.name, req.cat, req.facts, req.count)
+        except ValueError as e:
+            raise RuntimeError(str(e))
+    return _start(user, 'uses', fn)
+
+
+class StepsReq(BaseModel):
+    image: dict                        # 제품 사진(대표)
+    name: str
+    steps: List[str]
+    title: str = ""
+    tone: str = ""
+    ref: Optional[dict] = None         # 포장의 조리법 면 사진 등
+
+
+@router.post("/steps")
+def steps(req: StepsReq, user: dict = Depends(require_login)):
+    """🍳 단계마다 연출사진 1장(장당 약 55원) — 백그라운드 작업."""
+    from api.naver_reg import _start, _bytes, Img
+    b, mt = _bytes(Img(**req.image))
+    ref = _bytes(Img(**req.ref)) if req.ref else None
+    u = user["username"]
+
+    def fn(log):
+        import ai_service
+        ai_service.set_current_user(u)
+        try:
+            return dd.make_steps(u, b, mt, req.name, req.steps, req.tone, ref=ref, title=req.title, log=log)
+        except ValueError as e:
+            raise RuntimeError(str(e))
+    return _start(user, 'steps', fn)
+
+
 class UploadReq(BaseModel):
     image: dict                        # {name, content_b64} — 화면이 그린 860px 디자인 이미지 1장
 

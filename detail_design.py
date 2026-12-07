@@ -40,6 +40,7 @@ SECTION_TYPES = {
     'photo': '사진 한 장 + 설명',
     'lifestyle': 'AI 연출사진 장면 (visual에 장면 지시)',
     'howto': '사용·보관·조리 단계 (items)',
+    'recipe': '활용 레시피(식품)·활용법(그 외) — title=요리·활용 이름, items=만드는·쓰는 단계 (사실표에 없는 상품 정보는 쓰지 않는다)',
     'size': '크기 비교 — 실제 크기·용량을 일상 물건과 비교',
     'spec': '구성·용량 요약',
     'costco': '코스트코 정품·소분 안내 (코스트코 상품만)',
@@ -480,7 +481,11 @@ def check(plan, facts, banned):
                 else:
                     out.append({'level': 'bad', 'where': where, 'msg': f'쓰지 않는 표현 "{b}"'})
         extra = sorted(n for n in _nums(t) if n not in allowed)
-        if extra:
+        if extra and '(recipe)' in where:
+            # 🍳 레시피·활용법의 분량·시간(물 500ml·2분)은 상품 주장이 아니라 조리 안내 — 알림만
+            out.append({'level': 'info', 'where': where,
+                        'msg': f"조리 분량·시간 {', '.join(extra)} — 상품 정보(용량·함량)로 읽히지 않는지만 확인하세요"})
+        elif extra:
             out.append({'level': 'bad', 'where': where,
                         'msg': f"사실표에 없는 숫자 {', '.join(extra)} — 근거를 확인하거나 지우세요"})
         if len(t) > lim:
@@ -491,7 +496,7 @@ def check(plan, facts, banned):
     return out
 
 
-_STAGE = {'hero': 0, 'problem': 1, 'empathy': 1, 'story': 1, 'features': 2, 'howto': 2, 'lifestyle': 2,
+_STAGE = {'hero': 0, 'problem': 1, 'empathy': 1, 'story': 1, 'features': 2, 'howto': 2, 'recipe': 2, 'lifestyle': 2,
           'photo': 3, 'size': 3, 'spec': 3, 'fit': 3, 'costco': 4, 'notice': 4}
 
 
@@ -666,6 +671,104 @@ def read_section(username, b, mt, name, stype):
         raise ValueError('사진에서 이 섹션에 쓸 내용을 찾지 못했습니다 — 해당 부분이 잘 보이게 다시 찍어 주세요')
     return {'title': _clip(r.get('title'), 40), 'body': _clip(r.get('body'), 200), 'items': items,
             'visual': _clip(r.get('visual'), 150), 'facts': facts}
+
+
+# ── 🍳 레시피·활용법 추천 — 식품은 이 상품으로 만드는 요리, 그 외는 활용법 (12/7) ──
+USES_SYS = """너는 상세페이지에 넣을 '이 상품 활용 아이디어'를 쓴다.
+식품이면 이 상품을 주재료로 집에서 쉽게 만드는 레시피, 식품이 아니면 생활 속 활용법을 쓴다.
+규칙:
+- 상품 정보(용량·원산지·성분·효능·인증·수상)는 사실표에 있는 것만 쓰고 새로 만들지 않는다.
+- 질병·건강 효능, 다이어트, '최고·1위' 같은 표현 금지. 맛·편의·상황 위주로.
+- 포장에 적힌 기본 조리법을 그대로 반복하지 말고, 한 단계 응용한 아이디어(곁들임·토핑·변형·다른 상황)를 낸다.
+- 재료는 마트에서 흔히 사는 것만. 단계는 3~5개, 한 단계 40자 이내, 분량·시간은 보통 가정 기준으로.
+- visual: 완성 장면 사진 연출 지시(글자·로고 없이, 100자 이내).
+[출력 — 이 JSON만]
+{"ideas": [{"title": "요리·활용 이름 (20자 이내)", "body": "한 줄 소개 (60자 이내)",
+            "need": "추가 재료·준비물 (40자 이내, 없으면 빈 문자열)", "items": ["단계 1", "단계 2"], "visual": "..."}]}"""
+
+
+def suggest_uses(username, name, cat_key='', facts=None, count=3):
+    """상품명·사실표 → 레시피(식품)·활용법 아이디어 [{title, body, items, visual}]. 글 AI 1회."""
+    import ai_service
+    from photo_register_service import _keys
+    _s0, ak, gk = _keys(username)
+    if not (ak or gk):
+        raise ValueError('AI 키가 없습니다')
+    kind = '식품 — 레시피' if cat_key == 'food' else (CATEGORIES.get(cat_key, '생활') + ' — 활용법')
+    fx = '\n'.join(f"- {_clip(f, 100)}" for f in (facts or [])[:25] if _s(f))
+    user = '\n'.join(x for x in [
+        f"상품: {_clip(name, 80)}", f"분류: {kind}", f"아이디어 수: {max(1, min(int(count or 3), 4))}",
+        f"[사실표]\n{fx}" if fx else '', 'JSON만.',
+    ] if x)
+    txt, err, _p = ai_service.ai_complete(USES_SYS, user, gemini_key=gk, anthropic_key=ak,
+                                          max_tokens=1800, feature='detail')
+    r = ai_service._extract_json(txt, where='detail_uses') if txt else None
+    ideas = []
+    for x in ((r or {}).get('ideas') or [])[:4] if isinstance(r, dict) else []:
+        if not isinstance(x, dict):
+            continue
+        items = [_clip(i, 60) for i in (x.get('items') or []) if _s(i)][:6]
+        if not (_s(x.get('title')) and items):
+            continue
+        need = _clip(x.get('need'), 60)
+        ideas.append({'title': _clip(x.get('title'), 40),
+                      'body': ' · '.join(v for v in [_clip(x.get('body'), 100), f"준비: {need}" if need else ''] if v),
+                      'items': items, 'visual': _clip(x.get('visual'), 150)})
+    if not ideas:
+        raise ValueError(f'아이디어를 만들지 못했습니다: {err or "AI 응답을 읽지 못함"}')
+    return {'ideas': ideas}
+
+
+def make_steps(username, img, mt, name, steps, tone='', ref=None, title='', log=None):
+    """단계(items)마다 연출사진 1장 → [data URL]. 같은 주방·그릇으로 이어지게 앞 장을 참고로 넘긴다.
+    1장 약 55원 × 단계 수. 실패한 단계는 ''(화면에서 그 단계만 다시 만들 수 있다)."""
+    import ai_service
+    from photo_register_service import _keys
+    log = log or (lambda m: None)
+    _s0, _ak, gk = _keys(username)
+    if not gk:
+        raise ValueError('Gemini 키가 없습니다 — 단계 이미지는 Gemini로만 만듭니다(관리자 공용 키 확인)')
+    steps = [_clip(x, 80) for x in steps if _s(x)][:6]
+    if not steps:
+        raise ValueError('단계(항목)가 없습니다 — 먼저 단계를 한 줄씩 적으세요')
+    base = get_cfg()['layers'].get('scene') or DEFAULT_CFG['layers']['scene']
+    out, prev, errs = [], None, []
+    for n, st in enumerate(steps, 1):
+        log(f'단계 이미지 만드는 중… {n}/{len(steps)} (AI, 장당 10~30초)')
+        prompt = '\n'.join(x for x in [
+            base,
+            f"상품: {_clip(name, 80)}" + (f" / 요리·활용: {_clip(title, 40)}" if title else ''),
+            f"전체 단계: " + ' → '.join(f"{i}. {t}" for i, t in enumerate(steps, 1)),
+            f"이번 사진은 {n}단계만 보여 준다: {st}",
+            '사진 속에 글자·숫자·단계 번호·로고를 넣지 않는다. 사람은 얼굴 없이 손만.',
+            '같은 주방·같은 조리도구·같은 그릇·같은 조명으로 이어지는 한 세트처럼 찍는다.',
+            ('참고 사진 중 포장의 조리법 그림이 있으면 그 순서·도구를 따르되 그림·글자를 베끼지 않는다.' if ref else ''),
+            ('마지막 참고 사진은 바로 앞 단계 사진이다 — 같은 장소·도구·그릇을 이어서 쓴다.' if prev else ''),
+            f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
+        ] if x)
+        extra = [e for e in [ref, prev] if e]
+        data, mime, err = ai_service.gemini_image(gk, prompt, img, mt, feature='detail_img',
+                                                  extra_images=extra or None)
+        if not data:
+            errs.append(f'{n}단계: {err}')
+            out.append('')
+            continue
+        try:
+            import io
+            from PIL import Image
+            im = Image.open(io.BytesIO(data)).convert('RGB')
+            im.thumbnail((1000, 1000))
+            buf = io.BytesIO()
+            im.save(buf, 'JPEG', quality=86)
+            data, mime = buf.getvalue(), 'image/jpeg'
+        except Exception:
+            pass
+        prev = (data, mime)
+        import base64
+        out.append(f"data:{mime};base64,{base64.b64encode(data).decode()}")
+    if not any(out):
+        raise ValueError('단계 이미지를 만들지 못했습니다 — ' + ' · '.join(errs[:2]))
+    return {'steps': out, 'errors': errs}
 
 
 # ── 🎬 AI 영상 (Gemini Omni Flash) ────────────────────────────────
