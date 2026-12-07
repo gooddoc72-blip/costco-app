@@ -285,15 +285,52 @@ function sceneImg(g: G, s: Section, rc: RC) {
   g.text('연출 이미지', { size: SIZE.small, color: g.t.sub, align: 'center' });
 }
 const items = (s: Section) => s.items.map(i => i.trim()).filter(Boolean);
-/** STEP 칸 — 🍳 단계 이미지(steps[i])가 있으면 칸 안 위쪽에 넣는다 */
+/** 단계 칸 — 🍳 단계 사진 한 장(sheet)이 있으면 '사진 + 번호 + 글'을 한 장 카드로, 없으면 STEP 칸 목록 */
 function stepBoxes(g: G, s: Section, rc: RC) {
   const t = g.t;
+  const list = items(s);
+  const sh = s.sheet, p = rc.step(sh?.img);
   g.space(48);
-  items(s).forEach((it, i) => {
+  if (sh && p) {
+    const { cols, rows } = sh;
+    const k = CW / p.width, dh = Math.round(p.height * k), y0 = g.y;
+    g.pic(p, CW, dh + 1);
+    const cw = CW / cols, ch = dh / rows;
+    // 칸마다 왼쪽 위에 번호 동그라미
+    list.slice(0, cols * rows).forEach((_, i) => {
+      const cx = PAD + (i % cols) * cw + 34, cy = y0 + Math.floor(i / cols) * ch + 34;
+      g.dot(cx, cy, 24, t.accent);
+      if (g.draw) {
+        g.c.font = `800 28px ${FONT}`; g.c.fillStyle = t.onAccent;
+        g.c.textAlign = 'center'; g.c.textBaseline = 'middle';
+        g.c.fillText(String(i + 1), cx, cy + 1);
+      }
+    });
+    g.space(14);
+    g.text('연출 이미지', { size: SIZE.small, color: t.sub, align: 'center' });
+    g.space(28);
+    if (rows === 1 && list.length <= cols) {
+      // 한 줄이면 사진 칸 바로 아래에 같은 폭으로 글
+      const y1 = g.y; let yMax = y1;
+      list.forEach((it, i) => {
+        g.y = y1;
+        g.text(`${i + 1}`, { size: SIZE.small, weight: 800, color: t.accent, x: PAD + i * cw + 8, w: cw - 16, align: 'center' });
+        g.space(6);
+        g.text(it, { size: cols >= 3 ? 26 : SIZE.item, color: t.fg, x: PAD + i * cw + 8, w: cw - 16, align: 'center', lh: 1.45 });
+        yMax = Math.max(yMax, g.y);
+      });
+      g.y = yMax;
+    } else {
+      g.box(PAD, CW, 28, t.card, () => list.forEach((it, i) => {
+        if (i) g.space(16);
+        g.text(`${i + 1}. ${it}`, { size: SIZE.item, color: t.fg, x: PAD + 36, w: CW - 72, lh: 1.5 });
+      }), t.line);
+    }
+    return;
+  }
+  list.forEach((it, i) => {
     if (i) g.space(20);
-    const p = rc.step(s.steps?.[i]);
     g.box(PAD, CW, 32, t.card, () => {
-      if (p) { g.pic(p, CW - 72, 520, t.radius, PAD + 36, CW - 72); g.space(20); }
       g.text(`STEP ${i + 1}`, { size: SIZE.small, weight: 800, color: t.accent, x: PAD + 36, w: CW - 72 });
       g.space(8);
       g.text(it, { size: SIZE.item, color: t.fg, x: PAD + 36, w: CW - 72, lh: 1.5 });
@@ -441,7 +478,7 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     sceneImg(g, s, rc);
     stepBoxes(g, s, rc);
     g.space(20);
-    g.text('참고용 활용 예시입니다' + ((s.steps || []).some(Boolean) || rc.scene(s) ? ' · 연출 이미지' : ''),
+    g.text('참고용 활용 예시입니다' + (s.sheet || rc.scene(s) ? ' · 연출 이미지' : ''),
       { size: SIZE.small, color: t.sub, align: 'center' });
     return true;
   },
@@ -532,7 +569,7 @@ export async function renderDesign(plan: Plan, pics: Pic[], opt: { tone?: string
   let pi = 0;
   const scenes = new Map<string, Pic>();
   for (const s of plan.sections) if (s.image && !scenes.has(s.image)) scenes.set(s.image, await urlPic(s.image));
-  for (const s of plan.sections) for (const u of s.steps || []) if (u && !scenes.has(u)) scenes.set(u, await urlPic(u));
+  for (const s of plan.sections) if (s.sheet?.img && !scenes.has(s.sheet.img)) scenes.set(s.sheet.img, await urlPic(s.sheet.img));
   const rc: RC = {
     plan, pics, scene: s => (s.image ? scenes.get(s.image) : undefined), step: u => (u ? scenes.get(u) : undefined),
     next: () => pics.length ? pics[pics.length > 1 ? 1 + (pi++ % (pics.length - 1)) : 0] : undefined,

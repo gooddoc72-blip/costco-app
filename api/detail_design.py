@@ -245,7 +245,7 @@ class StepsReq(BaseModel):
 
 @router.post("/steps")
 def steps(req: StepsReq, user: dict = Depends(require_login)):
-    """🍳 단계마다 연출사진 1장(장당 약 55원) — 백그라운드 작업."""
+    """🍳 단계 전체를 칸으로 나눈 연출사진 1장(약 55원) — 글은 화면이 얹는다. 백그라운드 작업."""
     from api.naver_reg import _start, _bytes, Img
     b, mt = _bytes(Img(**req.image))
     ref = _bytes(Img(**req.ref)) if req.ref else None
@@ -255,7 +255,7 @@ def steps(req: StepsReq, user: dict = Depends(require_login)):
         import ai_service
         ai_service.set_current_user(u)
         try:
-            return dd.make_steps(u, b, mt, req.name, req.steps, req.tone, ref=ref, title=req.title, log=log)
+            return dd.make_step_sheet(u, b, mt, req.name, req.steps, req.tone, ref=ref, title=req.title, log=log)
         except ValueError as e:
             raise RuntimeError(str(e))
     return _start(user, 'steps', fn)

@@ -719,9 +719,15 @@ def suggest_uses(username, name, cat_key='', facts=None, count=3):
     return {'ideas': ideas}
 
 
-def make_steps(username, img, mt, name, steps, tone='', ref=None, title='', log=None):
-    """단계(items)마다 연출사진 1장 → [data URL]. 같은 주방·그릇으로 이어지게 앞 장을 참고로 넘긴다.
-    1장 약 55원 × 단계 수. 실패한 단계는 ''(화면에서 그 단계만 다시 만들 수 있다)."""
+# 단계 수 → (열, 행, 비율). 한 장 안에 같은 크기 칸으로 나눠 그리게 한다.
+_SHEET_GRID = {1: (1, 1, '4:3'), 2: (2, 1, '16:9'), 3: (3, 1, '21:9'), 4: (2, 2, '1:1'),
+               5: (3, 2, '3:2'), 6: (3, 2, '3:2')}
+
+
+def make_step_sheet(username, img, mt, name, steps, tone='', ref=None, title='', log=None):
+    """조리·사용 단계 전체 → 칸으로 나뉜 연출사진 **1장**(AI 1회, 약 55원).
+    글자는 AI가 그리지 않는다(한글이 깨진다) — 화면이 칸 번호와 단계 글을 정확히 얹어 한 장 카드로 만든다.
+    반환 {sheet: data URL, cols, rows}."""
     import ai_service
     from photo_register_service import _keys
     log = log or (lambda m: None)
@@ -731,44 +737,38 @@ def make_steps(username, img, mt, name, steps, tone='', ref=None, title='', log=
     steps = [_clip(x, 80) for x in steps if _s(x)][:6]
     if not steps:
         raise ValueError('단계(항목)가 없습니다 — 먼저 단계를 한 줄씩 적으세요')
+    cols, rows, aspect = _SHEET_GRID[len(steps)]
     base = get_cfg()['layers'].get('scene') or DEFAULT_CFG['layers']['scene']
-    out, prev, errs = [], None, []
-    for n, st in enumerate(steps, 1):
-        log(f'단계 이미지 만드는 중… {n}/{len(steps)} (AI, 장당 10~30초)')
-        prompt = '\n'.join(x for x in [
-            base,
-            f"상품: {_clip(name, 80)}" + (f" / 요리·활용: {_clip(title, 40)}" if title else ''),
-            f"전체 단계: " + ' → '.join(f"{i}. {t}" for i, t in enumerate(steps, 1)),
-            f"이번 사진은 {n}단계만 보여 준다: {st}",
-            '사진 속에 글자·숫자·단계 번호·로고를 넣지 않는다. 사람은 얼굴 없이 손만.',
-            '같은 주방·같은 조리도구·같은 그릇·같은 조명으로 이어지는 한 세트처럼 찍는다.',
-            ('참고 사진 중 포장의 조리법 그림이 있으면 그 순서·도구를 따르되 그림·글자를 베끼지 않는다.' if ref else ''),
-            ('마지막 참고 사진은 바로 앞 단계 사진이다 — 같은 장소·도구·그릇을 이어서 쓴다.' if prev else ''),
-            f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
-        ] if x)
-        extra = [e for e in [ref, prev] if e]
-        data, mime, err = ai_service.gemini_image(gk, prompt, img, mt, feature='detail_img',
-                                                  extra_images=extra or None)
-        if not data:
-            errs.append(f'{n}단계: {err}')
-            out.append('')
-            continue
-        try:
-            import io
-            from PIL import Image
-            im = Image.open(io.BytesIO(data)).convert('RGB')
-            im.thumbnail((1000, 1000))
-            buf = io.BytesIO()
-            im.save(buf, 'JPEG', quality=86)
-            data, mime = buf.getvalue(), 'image/jpeg'
-        except Exception:
-            pass
-        prev = (data, mime)
-        import base64
-        out.append(f"data:{mime};base64,{base64.b64encode(data).decode()}")
-    if not any(out):
-        raise ValueError('단계 이미지를 만들지 못했습니다 — ' + ' · '.join(errs[:2]))
-    return {'steps': out, 'errors': errs}
+    order = '왼쪽에서 오른쪽' + (', 윗줄 다음 아랫줄' if rows > 1 else '')
+    prompt = '\n'.join(x for x in [
+        base,
+        f"상품: {_clip(name, 80)}" + (f" / 요리·활용: {_clip(title, 40)}" if title else ''),
+        f"이미지 한 장을 가로 {cols}칸 × 세로 {rows}줄, 같은 크기의 칸 {len(steps)}개로 나눈다. "
+        f"칸 사이는 얇은 흰 여백. 칸 순서는 {order}." + (' 남는 칸은 완성 요리 장면.' if cols * rows > len(steps) else ''),
+        *[f"{i}번 칸: {t}" for i, t in enumerate(steps, 1)],
+        '모든 칸은 같은 주방·같은 조리도구·같은 그릇·같은 조명으로 이어지는 한 세트처럼. 사람은 얼굴 없이 손만.',
+        '사진 속에 글자·숫자·번호·화살표·로고를 절대 넣지 않는다(번호와 설명은 나중에 따로 얹는다).',
+        ('참고 사진은 포장에 인쇄된 조리법 그림이다 — 그 순서·도구를 따르되 그림·글자를 베끼지 않는다.' if ref else ''),
+        f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
+    ] if x)
+    log('단계 이미지 만드는 중… (AI 1회, 10~40초)')
+    data, mime, err = ai_service.gemini_image(gk, prompt, img, mt, aspect=aspect, feature='detail_img',
+                                              extra_images=[ref] if ref else None)
+    if not data:
+        raise ValueError(f'단계 이미지 생성 실패: {err}')
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert('RGB')
+        im.thumbnail((1600, 1600))
+        buf = io.BytesIO()
+        im.save(buf, 'JPEG', quality=88)
+        data, mime = buf.getvalue(), 'image/jpeg'
+    except Exception:
+        pass
+    import base64
+    return {'sheet': f"data:{mime};base64,{base64.b64encode(data).decode()}", 'cols': cols, 'rows': rows,
+            'n': len(steps)}
 
 
 # ── 🎬 AI 영상 (Gemini Omni Flash) ────────────────────────────────

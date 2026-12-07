@@ -250,21 +250,21 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     finally { setSceneBusy(b => { const x = { ...b }; delete x[i]; return x; }); }
   }
 
-  /** 🍳 단계마다 연출사진 1장(장당 약 55원) — 붙인 사진(포장 조리법 면)이 있으면 그 순서를 따른다 */
+  /** 🍳 단계 전체를 칸으로 나눈 연출사진 1장(약 55원) — 붙인 사진(포장 조리법 면)이 있으면 그 순서를 따른다. 번호·글은 그릴 때 얹는다 */
   async function makeSteps(i: number) {
     const s = plan?.sections[i];
     if (!plan || !s || !input.photo) return;
     const st = s.items.map(x => x.trim()).filter(Boolean);
     if (!st.length) { setErr('단계(항목)를 먼저 한 줄씩 적으세요'); return; }
-    if (!confirm(`단계 ${st.length}개마다 이미지를 만들까요?\n약 ${st.length * 55}원 · 장당 10~30초 걸립니다.`)) return;
+    if (st.length > 6) { setErr('단계는 6개까지 한 장에 넣습니다 — 줄여 주세요'); return; }
+    if (!confirm(`단계 ${st.length}개를 한 장 사진(${st.length}칸)으로 만들까요?\n약 55원 · 10~40초 걸립니다. 번호와 단계 글은 사진 위·아래에 정확히 얹습니다.`)) return;
     const say = (m: string) => setSceneBusy(b => ({ ...b, [i]: m }));
     say('사진 올리는 중…'); setErr('');
     try {
       const { job } = await ddesign.steps({ name: 'p0.jpg', content_b64: await shrinkJpegB64(input.photo, 1024) },
         input.name, st, s.title, plan.tone, await refImg(s));
-      const r = await waitJob<{ steps: string[]; errors: string[] }>(job, say);
-      setSec(i, { steps: r.steps });
-      if (r.errors.length) setErr('일부 단계 이미지 실패: ' + r.errors.join(' · '));
+      const r = await waitJob<{ sheet: string; cols: number; rows: number; n: number }>(job, say);
+      setSec(i, { sheet: { img: r.sheet, cols: r.cols, rows: r.rows, n: r.n } });
     } catch (e) { setErr('단계 이미지: ' + (e as Error).message); }
     finally { setSceneBusy(b => { const x = { ...b }; delete x[i]; return x; }); }
   }
@@ -503,25 +503,19 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                 )}
                 {STEP_TYPES.includes(s.type) && (
                   <div className="space-y-1 border-t border-dashed pt-1">
-                    {!!s.steps?.some(Boolean) && (
-                      <div className="grid grid-cols-3 gap-1">
-                        {s.steps.map((u, n) => u ? (
-                          <div key={n} className="relative">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={u} alt={`${n + 1}단계`} className="w-full rounded border" />
-                            <span className="absolute top-0.5 left-0.5 text-[10px] bg-black/60 text-white rounded px-1">{n + 1}</span>
-                          </div>
-                        ) : <div key={n} className="text-[10px] text-gray-400 border rounded flex items-center justify-center">{n + 1} 없음</div>)}
-                      </div>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {s.sheet && <img src={s.sheet.img} alt="단계 사진" className="w-full rounded border" />}
+                    {s.sheet && s.sheet.n !== s.items.filter(x => x.trim()).length && (
+                      <div className="text-[10px] text-amber-700">⚠️ 단계 수가 바뀌었습니다({s.sheet.n} → {s.items.filter(x => x.trim()).length}) — 다시 만드세요</div>
                     )}
                     <div className="flex gap-1">
                       <button onClick={() => makeSteps(i)} disabled={!!sceneBusy[i] || !input.photo || disabled || !s.items.some(x => x.trim())}
                         className="flex-1 text-xs bg-orange-600 text-white rounded py-1.5 disabled:opacity-40">
-                        {sceneBusy[i] ? `⏳ ${sceneBusy[i]}` : `🍳 단계별 이미지 ${s.steps?.some(Boolean) ? '다시 ' : ''}만들기 (${s.items.filter(x => x.trim()).length}장 · 약 ${s.items.filter(x => x.trim()).length * 55}원)`}
+                        {sceneBusy[i] ? `⏳ ${sceneBusy[i]}` : `🍳 단계 사진 한 장 ${s.sheet ? '다시 ' : ''}만들기 (${s.items.filter(x => x.trim()).length}칸 · 약 55원)`}
                       </button>
-                      {s.steps?.some(Boolean) && <button onClick={() => setSec(i, { steps: undefined })} className="text-xs border rounded px-2">🗑 빼기</button>}
+                      {s.sheet && <button onClick={() => setSec(i, { sheet: undefined })} className="text-xs border rounded px-2">🗑 빼기</button>}
                     </div>
-                    <div className="text-[10px] text-gray-500">단계 칸마다 그 장면 사진이 들어갑니다. 📷 붙인 사진(포장의 조리법 면)이 있으면 그 순서·도구를 따릅니다.
+                    <div className="text-[10px] text-gray-500">단계 전체를 칸으로 나눈 사진 1장 + 번호·단계 글을 한 장 카드로 그립니다(글자는 AI가 아니라 화면이 넣어 정확). 📷 붙인 사진(포장의 조리법 면)이 있으면 그 순서·도구를 따릅니다.
                       단계 글을 바꾸면 다시 만드세요.</div>
                   </div>
                 )}

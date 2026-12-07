@@ -13,8 +13,10 @@ export interface Section {
   image?: string;          // 🪄 AI 연출사진(data URL, lifestyle) — 화면에만 있고 검사·글로 보낼 때는 뺀다
   ref?: number;            // 연출사진 참고 사진(제품 사진 번호, 예: 포장 사용법 면) — 화면에만
   refData?: string;        // 📷 이 섹션에 따로 붙인 사진(data URL) — 글 읽기·연출 참고용, 화면에만
-  steps?: string[];        // 🍳 단계(items)별 AI 이미지(data URL, ''=없음) — 화면에만
+  sheet?: StepSheet;       // 🍳 단계 전체를 칸으로 나눈 AI 사진 1장 — 글은 그릴 때 얹는다. 화면에만
 }
+/** 🍳 단계 사진 한 장 — cols×rows 칸, 앞에서부터 n칸이 단계(남는 칸은 완성 장면) */
+export interface StepSheet { img: string; cols: number; rows: number; n: number }
 export interface Plan {
   tone: string; target: string; headline: string; headline_alts: string[]; subcopy: string;
   sections: Section[]; missing: string[]; risk_notes: string[];
@@ -65,7 +67,7 @@ export interface PlanReq {
 
 const B = '/api/nreg/design';
 /** 연출사진(수 MB)은 검사·글 만들기에 필요 없다 — 보낼 때 뺀다 */
-const lean = (p: Plan): Plan => ({ ...p, sections: p.sections.map(({ image: _i, ref: _r, refData: _d, steps: _st, ...s }) => s) });
+const lean = (p: Plan): Plan => ({ ...p, sections: p.sections.map(({ image: _i, ref: _r, refData: _d, sheet: _st, ...s }) => s) });
 export const ddesign = {
   /** 🖼 디자인 이미지 1장(860px JPEG) → 네이버 이미지 주소. 등록 직전에 한 장씩. */
   upload: (jpeg_b64: string, i: number) =>
@@ -102,7 +104,7 @@ export const ddesign = {
   /** 🍳 레시피(식품)·활용법 아이디어 — 작업. 결과 {ideas: [{title, body, items, visual}]} */
   uses: (name: string, cat: string, facts: string[], count = 3) =>
     call<{ job: string }>('POST', `${B}/uses`, { name, cat, facts, count }),
-  /** 🍳 단계마다 연출사진(장당 약 55원) — 작업. 결과 {steps: dataURL[], errors} */
+  /** 🍳 단계 전체를 칸으로 나눈 연출사진 1장(약 55원) — 작업. 결과 {sheet, cols, rows, n} */
   steps: (image: Img, name: string, steps: string[], title: string, tone: string, ref: Img | null = null) =>
     call<{ job: string }>('POST', `${B}/steps`, { image, name, steps, title, tone, ref }),
   prompts: () => call<{ cfg: PromptCfg; default: PromptCfg; history: { version: number; at: string; by: string }[] }>('GET', `${B}/prompts`),
