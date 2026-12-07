@@ -131,6 +131,62 @@ def upload(req: UploadReq, user: dict = Depends(require_login)):
     return {'url': u}
 
 
+# ── 🔁 기존 상세페이지 리뉴얼 (G단계) ──
+@router.get("/renewal/load/{product_no}")
+def renewal_load(product_no: str, user: dict = Depends(require_login)):
+    import detail_renewal as dr
+    try:
+        return dr.load(user["username"], product_no)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/renewal/img")
+def renewal_img(u: str, user: dict = Depends(require_login)):
+    """네이버 사진 → data URL (화면 캔버스는 다른 사이트 사진을 못 쓴다)."""
+    import base64
+    import detail_renewal as dr
+    try:
+        b, mt = dr.fetch_image(u)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {'data': f"data:{mt};base64,{base64.b64encode(b).decode()}"}
+
+
+class RenewReq(BaseModel):
+    origin_no: str
+    design_imgs: List[str]
+    design_text: str = ""
+    keep_old: bool = True
+    log_id: Optional[int] = None
+    tone: str = ""
+
+
+@router.post("/renewal/apply")
+def renewal_apply(req: RenewReq, user: dict = Depends(require_login)):
+    import detail_renewal as dr
+    try:
+        return dr.apply(user["username"], req.origin_no, req.design_imgs, req.design_text,
+                        req.keep_old, req.log_id, req.tone)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/renewal/history")
+def renewal_history(user: dict = Depends(require_login)):
+    import detail_renewal as dr
+    return {'items': dr.history(user["username"])}
+
+
+@router.post("/renewal/restore/{backup_id}")
+def renewal_restore(backup_id: int, user: dict = Depends(require_login)):
+    import detail_renewal as dr
+    try:
+        return dr.restore(user["username"], backup_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.get("/meta")
 def meta(user: dict = Depends(require_login)):
     return {'tones': dd.TONES, 'sections': dd.SECTION_TYPES, 'sources': dd.SOURCES,

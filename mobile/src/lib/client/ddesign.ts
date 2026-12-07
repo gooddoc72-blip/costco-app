@@ -29,6 +29,16 @@ export interface PromptLayers {
   role: string; common: string; tone_guide: string; scene: string;
   source: Record<string, string>; category: Record<string, string>;
 }
+export interface RenewalProduct {
+  origin_no: string; name: string; sale: number; cat_full: string; brand: string; manufacturer: string;
+  seller_code: string; photos: string[]; detail_html: string; detail_text: string; detail_imgs: string[];
+  diagnosis: { level: 'bad' | 'warn' | 'info' | 'good'; msg: string }[];
+  extra_facts: { k: string; v: string; src: string }[];
+}
+export interface RenewalBackup {
+  id: number; created_at: string; origin_no: string; name: string; design_imgs: number;
+  status: 'pending' | 'applied' | 'failed' | 'restored'; restored_at: string | null;
+}
 export interface PromptCfg { version: number; at: string; by: string; layers: PromptLayers; banned: string[] }
 
 export interface PlanReq {
@@ -44,6 +54,12 @@ export const ddesign = {
   /** 🖼 디자인 이미지 1장(860px JPEG) → 네이버 이미지 주소. 등록 직전에 한 장씩. */
   upload: (jpeg_b64: string, i: number) =>
     call<{ url: string }>('POST', `${B}/upload`, { image: { name: `design${i}.jpg`, content_b64: jpeg_b64 } }),
+  renewalLoad: (no: string) => call<RenewalProduct>('GET', `${B}/renewal/load/${encodeURIComponent(no)}`),
+  renewalImg: (u: string) => call<{ data: string }>('GET', `${B}/renewal/img?u=${encodeURIComponent(u)}`),
+  renewalApply: (b: { origin_no: string; design_imgs: string[]; design_text: string; keep_old: boolean; log_id: number | null; tone: string }) =>
+    call<{ ok: boolean; backup_id: number; origin_no: string }>('POST', `${B}/renewal/apply`, b),
+  renewalHistory: () => call<{ items: RenewalBackup[] }>('GET', `${B}/renewal/history`),
+  renewalRestore: (id: number) => call<{ ok: boolean; origin_no: string }>('POST', `${B}/renewal/restore/${id}`),
   meta: () => call<DesignMeta>('GET', `${B}/meta`),
   plan: (r: PlanReq) => call<{ job: string }>('POST', `${B}/plan`, r),
   check: (plan: Plan, facts: Fact[]) => call<{ checks: Check[] }>('POST', `${B}/check`, { plan: lean(plan), facts }),

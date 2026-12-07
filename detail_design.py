@@ -315,7 +315,9 @@ def check(plan, facts, banned):
     for x in facts:
         allowed |= _nums(x['v']) | _nums(x['k'])
     allowed |= {str(i) for i in range(1, 6)}        # "3가지", "2단계" 같은 구성 숫자
-    fact_blob = ' '.join(f"{x['k']} {x['v']}" for x in facts)
+    # 라벨·표시사항에 있는 표현은 '확인'으로 낮추지만, 기존 상세페이지 글(리뉴얼)은 근거로 치지 않는다
+    # — 예전 상세의 위반 표현이 새 상세로 그대로 넘어오지 않게
+    fact_blob = ' '.join(f"{x['k']} {x['v']}" for x in facts if x.get('src') != '기존 상세페이지')
 
     texts = [('헤드카피', plan.get('headline'), LIMITS['headline']),
              ('서브카피', plan.get('subcopy'), LIMITS['subcopy']),

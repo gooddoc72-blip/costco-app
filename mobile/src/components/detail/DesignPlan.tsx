@@ -19,6 +19,7 @@ export interface DesignInput {
   photo: File | undefined; name: string; volume: string; brand: string; manufacturer: string;
   cat_full: string; sale: number; delivery: Delivery | null; rows: [string, string][];
   photos: File[];
+  extra_facts?: { k: string; v: string; src?: string }[];   // 🔁 리뉴얼: 기존 상세 글(새 사실 금지의 근거)
 }
 
 /** 등록 직전에 부모(등록 화면)가 부른다 — 최신 기획안으로 다시 그려 한 장씩 올리고 주소를 돌려준다. */
@@ -29,9 +30,10 @@ const inp = 'w-full border border-gray-200 rounded px-2 py-1 text-xs';
 /** 🪄 AI 연출사진을 넣을 수 있는 섹션 — 실제 제품 사진 자리(hero·photo·size)와 표·안내(spec·notice·costco)는 뺀다 */
 const SCENE_TYPES = ['lifestyle', 'howto', 'empathy', 'features'];
 
-export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
+export default function DesignPlan({ input, disabled, onUseText, onDesign, openInit, designOnly }: {
   input: DesignInput; disabled: boolean; onUseText: (t: string) => void;
   onDesign?: (d: DesignHook | null) => void;
+  openInit?: boolean; designOnly?: boolean;   // 리뉴얼 화면: 처음부터 펼침 · '상세설명 채우기' 숨김
 }) {
   const [meta, setMeta] = useState<DesignMeta | null>(null);
   const [source, setSource] = useState('costco');
@@ -104,6 +106,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
         name: input.name, volume: input.volume, brand: input.brand, manufacturer: input.manufacturer,
         cat_full: input.cat_full, sale_price: input.sale, delivery: input.delivery,
         spec_rows: input.rows.filter(([k, v]) => k.trim() && v.trim()), source, extra,
+        extra_facts: input.extra_facts,
       });
       const r = await waitJob<PlanResult>(job, setBusy);
       setRes(r); setPlan(r.plan); setChecks(r.checks);
@@ -164,7 +167,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
   const nWarn = checks.filter(c => c.level === 'warn').length;
 
   return (
-    <details className="border border-violet-200 rounded-lg p-2 text-sm">
+    <details open={openInit} className="border border-violet-200 rounded-lg p-2 text-sm">
       <summary className="text-xs font-semibold cursor-pointer text-violet-800">
         🎨 상세페이지 기획안 <span className="font-normal text-gray-500">(선택 · AI가 구성·카피를 제안)</span>
         {plan && <span className={clsx('ml-1 font-normal', nBad ? 'text-red-600' : 'text-green-700')}>
@@ -329,17 +332,19 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
                   </div>
                   <label className={clsx('flex items-start gap-2 rounded-lg p-2 text-sm', useD ? 'bg-violet-100' : 'bg-violet-50')}>
                     <input type="checkbox" className="mt-1" checked={useD} onChange={e => toggleUse(e.target.checked)} />
-                    <span><b>등록할 때 이 디자인으로 상세페이지 만들기</b><br />
+                    {designOnly ? <span><b>이 디자인으로 교체하기</b><br />
+                      <span className="text-[11px] text-gray-600">켜면 아래 교체 버튼이 열립니다. 교체 직전에 디자인 이미지를 한 장씩 네이버에 올립니다.</span></span>
+                    : <span><b>등록할 때 이 디자인으로 상세페이지 만들기</b><br />
                       <span className="text-[11px] text-gray-600">등록 버튼을 누르면 디자인 이미지를 한 장씩 네이버에 올리고, 상세설명 글·제품사진 묶음 대신 이 디자인이 들어갑니다.
-                        제품 상세정보 표와 상단·하단 공통 이미지는 그대로 붙습니다.</span></span>
+                        제품 상세정보 표와 상단·하단 공통 이미지는 그대로 붙습니다.</span></span>}
                   </label>
                 </>
               )}
             </div>
 
-            <button onClick={useText} className="w-full border border-violet-400 text-violet-800 rounded-lg py-2 text-sm">
+            {!designOnly && <button onClick={useText} className="w-full border border-violet-400 text-violet-800 rounded-lg py-2 text-sm">
               📝 이 기획안으로 상세설명 채우기 <span className="text-[11px]">(디자인 없이 글만)</span>
-            </button>
+            </button>}
             {used && <div className="text-xs text-green-700">{used}</div>}
           </div>
         )}
