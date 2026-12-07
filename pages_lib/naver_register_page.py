@@ -686,8 +686,7 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     # 관리자 공용 AI 키를 쓰는 기능이라 관리자만 — 다른 사용자는 새 화면(/m/naver-register)을 쓴다.
     #   새 화면은 AI 사용량이 사용자별로 기록돼 월말 포장 관리 › AI비로 청구되고 월 한도도 걸린다(12/7).
     if (_ph_aikey or _ph_gkey) and not IS_ADMIN:
-        st.info("📷 사진으로 신상품 등록은 **[사진 등록 + 기획안·디자인](/m/naver-register)** 새 화면에서 하세요. "
-                "AI 사용료(관리자 공용 AI 키 사용분)는 월말 정산 때 AI비로 함께 청구됩니다.")
+        st.caption("📷 사진으로 신상품 등록(AI)은 관리자 전용입니다.")
     if (_ph_aikey or _ph_gkey) and IS_ADMIN:
         with st.expander("📷 제품사진(여러 장) + 가격사진으로 신상품 등록 (건별)", expanded=False):
             if not (_ph_oc and _ph_os):
