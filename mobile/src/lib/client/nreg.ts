@@ -26,6 +26,10 @@ export interface NregResult {
   origin_no: string; name: string; sale: number; images: number; tags: number;
   price_msg: string; warning: string; design_images?: number;
 }
+export interface Channel {
+  key: string; name: string; short: string; icon: string; register: 'ready' | 'planned';
+  needs: string[]; note: string; connected: boolean;
+}
 export interface Delivery {
   ship_cost: number; fee_type: string; base_fee: number; repeat_quantity: number;
   free_conditional_amount: number; return_fee: number; exchange_fee: number; company: string;
@@ -43,6 +47,7 @@ export interface Img { name: string; content_b64: string }
 const B = '/api/nreg';
 export const nreg = {
   status: () => call<NregStatus>('GET', `${B}/status`),
+  channels: () => call<{ channels: Channel[] }>('GET', `${B}/channels`),
   analyze: (prod: Img, price: Img, label?: Img | null) =>
     call<{ job: string }>('POST', `${B}/analyze`, { prod, price, label: label || null }),
   price: (p: { cost: number; margin: number; ship_cost: number; box_cost: number; customer_ship: number; sale?: number }) =>

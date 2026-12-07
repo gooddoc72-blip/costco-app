@@ -101,6 +101,7 @@ from pages_lib import (
     guide_page, settlement_page, cafe24_page, inventory_page,
     receipt_settle_page, billing_page, purchase_settle_page, my_purchase_page,
     settle_billing_page, self_receipt_page, margin_calc_page, trends_page, dispatch_search_page,
+    product_register_page,
 )
 
 # 페이지 모듈에 캐시 헬퍼 주입 (페이지 모듈이 동일한 캐시 인스턴스 공유)
@@ -506,7 +507,8 @@ def run_product_db():
 
 
 def run_naver_register():
-    naver_register_page.render(USERNAME, IS_ADMIN, settings)
+    # 🛍 상품등록 — 채널별 탭(네이버 탭 = 기존 네이버 등록 화면)
+    product_register_page.render(USERNAME, IS_ADMIN, settings)
 
 
 def run_inventory():
@@ -579,7 +581,7 @@ _pages = {
     "상품 관리": [
         st.Page(run_product_db,     title="제품 DB",     icon=":material/inventory_2:"),
         st.Page(run_inventory,      title="재고 관리",   icon=":material/warehouse:"),
-        st.Page(run_naver_register, title="네이버 등록", icon=":material/storefront:"),
+        st.Page(run_naver_register, title="상품등록", icon=":material/storefront:"),
         st.Page(run_rank_check,     title="순위 체크",   icon=":material/trending_up:"),
     ],
     "자동화": [
@@ -590,7 +592,7 @@ _pages = {
     ],
 }
 
-# 카페24 메뉴 — 네이버 등록 아래(상품 관리 그룹). 관리자 또는 관리자가 오픈한 사용자에게 노출.
+# 카페24 메뉴 — 상품등록 아래(상품 관리 그룹). 관리자 또는 관리자가 오픈한 사용자에게 노출.
 #   (관리자 페이지에서 사용자별 cafe24_menu_open 체크로 오픈/숨김)
 if IS_ADMIN or get_setting(USERNAME, 'cafe24_menu_open') == '1':
     _pages["상품 관리"].insert(3, st.Page(run_cafe24, title="카페24", icon=":material/sync_alt:"))

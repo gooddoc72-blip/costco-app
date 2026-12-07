@@ -304,7 +304,7 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 _cfo_new = st.checkbox(
                     "🛒 카페24→네이버 등록 기능 오픈",
                     value=_cfo_cur, key=f"cf24open_{u['username']}",
-                    help="켜면 이 사용자가 '네이버 등록' 탭에서 관리자 카페24 카탈로그를 "
+                    help="켜면 이 사용자가 '상품등록 › 네이버' 탭에서 관리자 카페24 카탈로그를 "
                          "자기 스마트스토어에 등록할 수 있습니다. (카페24 자격증명은 공용)")
                 if _cfo_new != _cfo_cur:
                     set_setting(u['username'], 'cafe24_register_open', '1' if _cfo_new else '0')

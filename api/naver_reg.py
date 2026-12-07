@@ -276,6 +276,14 @@ def tags(req: TagsReq, user: dict = Depends(require_login)):
     return _start(user, 'tags', fn)
 
 
+@router.get("/channels")
+def channels_status(user: dict = Depends(require_login)):
+    """🛍 상품등록 채널별 연결·등록 가능 상태 (모바일 /m/register). 키 값은 내보내지 않는다."""
+    import channels
+    from db_products import get_all_settings
+    return {'channels': channels.status(get_all_settings(user["username"]) or {})}
+
+
 @router.get("/job/{jid}")
 def job(jid: str, user: dict = Depends(require_login)):
     with _LOCK:
