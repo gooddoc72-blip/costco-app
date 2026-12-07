@@ -26,6 +26,8 @@ export interface DesignOut { imgs: string[]; text: string; log_id: number | null
 export interface DesignHook { count: number; make: (onMsg: (m: string) => void) => Promise<DesignOut> }
 
 const inp = 'w-full border border-gray-200 rounded px-2 py-1 text-xs';
+/** 🪄 AI 연출사진을 넣을 수 있는 섹션 — 실제 제품 사진 자리(hero·photo·size)와 표·안내(spec·notice·costco)는 뺀다 */
+const SCENE_TYPES = ['lifestyle', 'howto', 'empathy', 'features'];
 
 export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
   input: DesignInput; disabled: boolean; onUseText: (t: string) => void;
@@ -253,7 +255,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
                   <input value={s.overlay} onChange={e => setSec(i, { overlay: e.target.value })} placeholder="이미지 위 문구" className={inp} />
                   <input value={s.visual} onChange={e => setSec(i, { visual: e.target.value })} placeholder="사진 연출 지시" className={inp} />
                 </div>
-                {s.type === 'lifestyle' && (
+                {SCENE_TYPES.includes(s.type) && (
                   <div className="space-y-1">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     {s.image && <img src={s.image} alt="연출사진" className="w-full rounded border" />}

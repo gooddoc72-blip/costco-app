@@ -259,6 +259,15 @@ function head(g: G, s: Section, opt: { body?: boolean } = {}) {
   g.text(s.title, { size: SIZE.h2, weight: 800, color: t.fg, align: 'center', lh: 1.3, balance: true });
   if (opt.body !== false && s.body) { g.space(22); g.text(s.body, { size: SIZE.body, color: t.sub, align: 'center', lh: 1.6 }); }
 }
+/** 🪄 AI 연출사진(있을 때만) — 섹션 머리 아래, 사진 밑에 '연출 이미지' 표시 */
+function sceneImg(g: G, s: Section, rc: RC) {
+  const p = rc.scene(s);
+  if (!p) return;
+  g.space(40);
+  g.pic(p, CW, 760);
+  g.space(14);
+  g.text('연출 이미지', { size: SIZE.small, color: g.t.sub, align: 'center' });
+}
 const items = (s: Section) => s.items.map(i => i.trim()).filter(Boolean);
 function split2(it: string): [string, string] {
   const m = it.match(/^(.{1,40}?)\s*(?:—|–|:|：|\s-\s)\s*(.+)$/);
@@ -284,9 +293,10 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     if (s.body) { g.space(40); g.text(s.body, { size: SIZE.body, color: t.sub, align: 'center', lh: 1.6 }); }
     return true;
   },
-  empathy(g, s) {
+  empathy(g, s, rc) {
     const t = g.t;
     head(g, s);
+    sceneImg(g, s, rc);
     g.space(48);
     items(s).forEach((it, i) => {
       if (i) g.space(18);
@@ -298,9 +308,10 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     });
     return true;
   },
-  features(g, s) {
+  features(g, s, rc) {
     const t = g.t;
     head(g, s);
+    sceneImg(g, s, rc);
     g.space(48);
     items(s).forEach((it, i) => {
       if (i) g.space(22);
@@ -333,9 +344,10 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     if (s.body) { g.space(28); g.text(s.body, { size: SIZE.body, color: t.sub, align: 'center', lh: 1.6 }); }
     return true;
   },
-  howto(g, s) {
+  howto(g, s, rc) {
     const t = g.t;
     head(g, s);
+    sceneImg(g, s, rc);
     g.space(48);
     items(s).forEach((it, i) => {
       if (i) g.space(20);
