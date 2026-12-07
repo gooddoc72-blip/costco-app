@@ -39,7 +39,7 @@ export interface DesignMeta {
   sources: Record<string, string>; categories: Record<string, string>; is_admin: boolean; kits?: BrandKit[];
 }
 export interface PromptLayers {
-  role: string; common: string; tone_guide: string; scene: string;
+  role: string; common: string; story: string; tone_guide: string; scene: string;
   source: Record<string, string>; category: Record<string, string>;
 }
 export interface RenewalProduct {

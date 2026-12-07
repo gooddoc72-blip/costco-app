@@ -29,7 +29,7 @@ export interface DesignHook { count: number; make: (onMsg: (m: string) => void) 
 
 const inp = 'w-full border border-gray-200 rounded px-2 py-1 text-xs';
 /** 🪄 AI 연출사진을 넣을 수 있는 섹션 — 실제 제품 사진 자리(hero·photo·size)와 표·안내(spec·notice·costco)는 뺀다 */
-const SCENE_TYPES = ['lifestyle', 'howto', 'empathy', 'features'];
+const SCENE_TYPES = ['lifestyle', 'howto', 'empathy', 'features', 'problem', 'story'];
 
 const ROLE_IC: Record<string, string> = { '리서처': '🔎', '기획·카피': '✍️', '검수': '🧐', '수정': '🔧' };
 function MeetingLine({ m }: { m: Meeting }) {
@@ -362,7 +362,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                 {(s.body || !s.items.length) && (
                   <textarea value={s.body} rows={2} onChange={e => setSec(i, { body: e.target.value })} placeholder="본문" className={inp} />
                 )}
-                {(!!s.items.length || ['empathy', 'features', 'howto'].includes(s.type)) && (
+                {(!!s.items.length || ['empathy', 'features', 'howto', 'fit'].includes(s.type)) && (
                   <textarea value={s.items.join('\n')} rows={Math.max(2, s.items.length)} placeholder="항목 (한 줄에 하나)"
                     onChange={e => setSec(i, { items: e.target.value.split('\n') })} className={inp} />
                 )}

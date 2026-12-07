@@ -308,6 +308,49 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     });
     return true;
   },
+  /** 공감 도입 — 큰 질문 + 원인·해결 한 줄씩 */
+  problem(g, s, rc) {
+    const t = g.t;
+    if (s.overlay) { g.pill(s.overlay, t.accent, t.onAccent); g.space(28); }
+    g.text('Q.', { size: 64, weight: 800, color: t.accent, align: 'center' });
+    g.space(12);
+    g.text(s.title, { size: SIZE.h2, weight: 800, color: t.fg, align: 'center', lh: 1.35, balance: true });
+    sceneImg(g, s, rc);
+    if (s.body) {
+      g.space(44);
+      g.box(PAD, CW, 36, t.card, () => g.text(s.body, { size: SIZE.body, color: t.fg, align: 'center', lh: 1.65 }), t.accent);
+    }
+    if (items(s).length) { g.space(32); bullets(g, items(s)); }
+    return true;
+  },
+  /** 이런 분께는 안 맞아요 — 정직한 비추천(반품 줄이기) */
+  fit(g, s) {
+    const t = g.t;
+    g.bar(); g.space(24);
+    g.text(s.title || '이런 분께는 맞지 않아요', { size: 46, weight: 800, color: t.fg, align: 'center', lh: 1.3, balance: true });
+    if (s.body) { g.space(20); g.text(s.body, { size: 30, color: t.sub, align: 'center', lh: 1.6 }); }
+    if (items(s).length) {
+      g.space(36);
+      g.box(PAD, CW, 32, t.card, () => {
+        items(s).forEach((it, i) => {
+          if (i) g.space(18);
+          const y0 = g.y, lh = Math.round(30 * 1.5);
+          g.dot(PAD + 32 + 14, y0 + lh / 2, 14, t.line);
+          g.text(it, { size: 30, color: t.fg, x: PAD + 32 + 44, w: CW - 64 - 44, lh: 1.5 });
+        });
+      }, t.line);
+    }
+    return true;
+  },
+  /** 브랜드 이야기 (자체 브랜드만) */
+  story(g, s, rc) {
+    const t = g.t;
+    head(g, s, { body: false });
+    sceneImg(g, s, rc);
+    if (s.body) { g.space(40); g.text(s.body, { size: SIZE.body, color: t.fg, align: 'center', lh: 1.75 }); }
+    if (items(s).length) { g.space(32); bullets(g, items(s)); }
+    return true;
+  },
   features(g, s, rc) {
     const t = g.t;
     head(g, s);
@@ -492,7 +535,9 @@ export async function renderDesign(plan: Plan, pics: Pic[], opt: { tone?: string
 export function designText(plan: Plan): string {
   const out = [plan.headline, plan.subcopy].map(x => (x || '').trim()).filter(Boolean);
   for (const s of plan.sections) {
-    if (s.type === 'features' || s.type === 'empathy') {
+    if ((s.type === 'problem' || s.type === 'story') && (s.title || s.body)) {
+      out.push([s.title, s.body].map(x => (x || '').trim()).filter(Boolean).join('\n'));
+    } else if (s.type === 'features' || s.type === 'empathy' || s.type === 'fit') {
       const it = s.items.map(x => x.trim()).filter(Boolean);
       if (it.length) out.push([s.title.trim(), ...it.map(x => `· ${x}`)].filter(Boolean).join('\n'));
     }

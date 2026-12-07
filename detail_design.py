@@ -34,6 +34,7 @@ TONES = {
 
 SECTION_TYPES = {
     'hero': '큰 제품 사진 + 헤드카피',
+    'problem': '공감 도입 — title은 살 사람의 상황을 묻는 질문, body는 원인 → 이 상품이 맞는 이유',
     'empathy': '"이런 분께 추천해요" 체크리스트 (items 3~5개)',
     'features': '핵심 특징 3~5칸 (items: "제목 — 한 줄")',
     'photo': '사진 한 장 + 설명',
@@ -42,6 +43,8 @@ SECTION_TYPES = {
     'size': '크기 비교 — 실제 크기·용량을 일상 물건과 비교',
     'spec': '구성·용량 요약',
     'costco': '코스트코 정품·소분 안내 (코스트코 상품만)',
+    'fit': '이런 분께는 안 맞아요 — 정직한 비추천 (items 2~3개, 사실표 근거로 다른 선택지 안내)',
+    'story': '브랜드 이야기 (자체 브랜드 + 브랜드 키트에 이야기가 있을 때만)',
     'notice': '배송·교환 안내 (배송 설정 사실만)',
 }
 
@@ -97,6 +100,19 @@ DEFAULT_CFG = {
             "- 사진 위에 글자·가격·배지·워터마크·다른 브랜드 로고를 넣지 않는다.\n"
             "- 사람 얼굴은 크게 넣지 않는다(손·뒷모습 정도). 음식이면 먹음직스럽고 깨끗하게.\n"
             "- 자연광, 밝고 깨끗한 실사 사진. 그림·3D 렌더 느낌 금지."),
+        'story': (
+            "- 고객이 주인공이다. 상품·판매자 자랑이 아니라 '살 사람의 상황 → 걱정 → 이 상품으로 달라지는 점'으로 쓴다.\n"
+            "- 흐름: 첫 화면(hero) → 공감(problem·empathy) → 해결(features·howto·lifestyle) → 증명(photo·size·spec) "
+            "→ 안심(costco·notice). 공감 없이 스펙부터 늘어놓지 않는다.\n"
+            "- problem 섹션: 제목은 상황을 묻는 질문(예: '대용량, 다 먹기 전에 눅눅해질까 걱정되세요?'), "
+            "본문은 원인 한 줄 → 이 상품이 맞는 이유 한 줄. 사실표로 답할 수 있는 걱정만 고른다.\n"
+            "- 특징(features)은 '기능 — 그래서 고객에게 좋은 점' 꼴로 쓴다(예: '지퍼백 포장 — 덜어 쓰고 다시 밀봉'). "
+            "기능만 나열하지 않는다. 좋은 점에 새 숫자를 만들지 않는다.\n"
+            "- 단위 가격(사실표에 있을 때)은 가격 부담을 덜어 주는 근거로 spec이나 features에 그대로 쓴다.\n"
+            "- 사용이 쉽다는 점(꺼내서 바로, 물만 부어서 등)은 사실표·사진에 근거가 있을 때 howto로 보여 준다.\n"
+            "- fit 섹션(선택): 이 상품이 맞지 않는 사람을 정직하게 알려 반품을 줄인다(예: '단맛을 싫어하시면 무가당 제품이 맞아요'). "
+            "사실표 근거가 없으면 만들지 않는다.\n"
+            "- 쓰지 않는 기법: 손실 압박('놓치면 손해'), 가짜 긴급성, 근거 없는 선택 비율·만족도·후기 숫자, 지어낸 개발 이야기."),
         'tone_guide': (
             "- 신선식품·과일·음료 → fresh_food / 간편식·빵·간식 → warm_food\n"
             "- 견과·와인·고급 식품·선물 → premium / 세제·주방·생활용품 → clean_living\n"
@@ -198,6 +214,9 @@ def build_facts(f):
     add('카테고리', f.get('cat_full'), '네이버 카테고리')
     if int(f.get('sale_price') or 0) > 0:
         add('판매가', f"{int(f['sale_price']):,}원", '등록 화면')
+        u = unit_price(int(f['sale_price']), f.get('volume') or f.get('name'))
+        if u:
+            add('단위 가격', u, '코드 계산(판매가÷용량)')
     d = f.get('delivery') if isinstance(f.get('delivery'), dict) else {}
     if d:
         fee = d.get('fee_type')
@@ -218,6 +237,58 @@ def build_facts(f):
         if isinstance(x, dict):
             add(str(x.get('k') or '').strip() or '추가 사실', x.get('v'), str(x.get('src') or '직접 입력'))
     return rows
+
+
+_VOL = re.compile(r'(\d+(?:\.\d+)?)\s*(kg|g|ml|mL|ML|l|L|리터)(?:\s*[x×X*]\s*(\d+))?')
+_CNT = re.compile(r'(\d+)\s*(개입|개|입|봉|팩|병|캔|롤|매|포|구|정|캡슐)(?![가-힣])')
+
+
+def unit_price(price, text):
+    """판매가 + 용량 글 → '100g당 약 1,234원 · 1개당 약 567원'. 못 읽으면 ''.
+    예: '1.13kg' · '160g x 24' · '500ml x 6' · '30개입'. 반올림 '약'을 붙인다(정확한 계산이 아님을 밝힘)."""
+    t = str(text or '')
+    if price <= 0 or not t:
+        return ''
+    out = []
+    m = _VOL.search(t)
+    n = 0
+    if m:
+        v, u, k = float(m.group(1)), m.group(2).lower(), int(m.group(3) or 1)
+        n = k if m.group(3) else 0
+        base = v * (1000 if u in ('kg', 'l', '리터') else 1) * k     # g 또는 ml 총량
+        unit = 'g' if u in ('kg', 'g') else 'ml'
+        if base >= 100:
+            out.append(f"100{unit}당 약 {round(price / base * 100):,}원")
+    word = '개'
+    if not n:
+        px = re.search(r'\d+\s*(?:개입|개|입|매|정|포|캡슐|롤)\s*[x×X*]\s*(\d+)', t)   # '100매 x 10' → 10팩
+        c = _CNT.search(t)
+        if px:
+            n, word = int(px.group(1)), '팩'
+        elif c:
+            n = int(c.group(1))
+            word = {'개입': '개', '입': '개'}.get(c.group(2), c.group(2))
+    if n >= 2:
+        out.append(f"1{word}당 약 {round(price / n):,}원")
+    return ' · '.join(out)
+
+
+def involvement(facts, cat_key):
+    """관여도 — 가격·카테고리로 코드가 정한다. 저관여는 짧게(장점·사용법 먼저), 고관여는 신뢰 근거 먼저."""
+    price = 0
+    for x in facts:
+        if x['k'] == '판매가':
+            try:
+                price = int(re.sub(r'\D', '', x['v']) or 0)
+            except Exception:
+                price = 0
+    if price >= 50000 or cat_key in ('health', 'baby'):
+        return 'high', ("[이 상품의 구성 — 신중히 고르는 상품]\n"
+                        "- 가격이 높거나 몸·아이에 쓰는 상품이다. 공감 다음에 증명(구성·성분·인증·크기)을 먼저 두고 장점은 그 뒤에.\n"
+                        "- 섹션 6~8개. 안심(배송·교환) 섹션을 빼지 않는다.")
+    return 'low', ("[이 상품의 구성 — 가볍게 사는 상품]\n"
+                   "- 긴 이야기보다 빠른 판단이 중요하다. 첫 화면 → 짧은 공감 → 핵심 장점·사용법을 위로 당기고, 증명은 짧게.\n"
+                   "- 섹션 4~6개. 같은 말을 반복하지 않는다.")
 
 
 def facts_text(facts):
@@ -300,9 +371,14 @@ def kit_text(kit):
 
 def build_prompt(cfg, source, cat_key, facts, extra='', kit=None):
     L = cfg['layers']
+    story_ok = source == 'brand' and bool((kit or {}).get('story'))
     system = '\n\n'.join(x for x in [
         L['role'],
         '[공통 규칙]\n' + L['common'],
+        '[스토리 규칙]\n' + (L.get('story') or DEFAULT_CFG['layers']['story']),
+        involvement(facts, cat_key)[1],
+        ("- story 섹션: 브랜드 키트의 '브랜드 이야기'만 근거로 짧게 쓴다." if story_ok
+         else "- story 섹션은 만들지 않는다(근거가 되는 브랜드 이야기가 없다)."),
         f"[출처 규칙 — {SOURCES.get(source, source)}]\n" + L['source'].get(source, ''),
         f"[카테고리 규칙 — {CATEGORIES.get(cat_key, cat_key)}]\n" + L['category'].get(cat_key, ''),
         '[톤 선택 기준]\n' + L['tone_guide'],
@@ -410,6 +486,36 @@ def check(plan, facts, banned):
             out.append({'level': 'info', 'where': where, 'msg': f'{len(t)}자 — {lim}자 이내 권장'})
     if not plan.get('sections'):
         out.append({'level': 'warn', 'where': '섹션', 'msg': '섹션이 없습니다'})
+    out += flow_check(plan)
+    return out
+
+
+_STAGE = {'hero': 0, 'problem': 1, 'empathy': 1, 'story': 1, 'features': 2, 'howto': 2, 'lifestyle': 2,
+          'photo': 3, 'size': 3, 'spec': 3, 'fit': 3, 'costco': 4, 'notice': 4}
+
+
+def flow_check(plan):
+    """스토리 흐름(공감 → 해결 → 증명 → 안심) 검사 — 경고만."""
+    out = []
+    types = [s.get('type') for s in plan.get('sections') or []]
+    if not types:
+        return out
+    if not any(t in ('problem', 'empathy') for t in types):
+        out.append({'level': 'info', 'where': '흐름', 'msg': '공감 섹션(problem·empathy)이 없습니다 — 스펙부터 시작하면 설명서처럼 읽힙니다'})
+    for i, t in enumerate(types):
+        if t in ('problem', 'empathy'):
+            late = [x for x in types[:i] if _STAGE.get(x, 0) >= 3]
+            if late:
+                out.append({'level': 'info', 'where': f'섹션 {i + 1}({t})',
+                            'msg': f"공감 섹션이 증명·안내({', '.join(late)}) 뒤에 있습니다 — 앞으로 옮기면 흐름이 자연스럽습니다"})
+                break
+    for i, s in enumerate(plan.get('sections') or []):
+        if s.get('type') == 'features':
+            its = [x for x in s.get('items') or [] if x.strip()]
+            flat = [x for x in its if not re.search(r'—|–|:|：|\s-\s', x)]
+            if its and len(flat) == len(its):
+                out.append({'level': 'info', 'where': f'섹션 {i + 1}(features)',
+                            'msg': "특징이 기능만 나열돼 있습니다 — '기능 — 고객에게 좋은 점' 꼴로 쓰면 설득력이 올라갑니다"})
     return out
 
 
@@ -675,6 +781,8 @@ def generate(username, img, mt, f, source='costco', extra='', log=None, mode='qu
         if not raw:
             raise ValueError(f'기획안 생성 실패: {err or "AI 응답을 읽지 못했습니다"}')
     plan = normalize(raw, cat_key)
+    if not (source == 'brand' and (kit or {}).get('story')):
+        plan['sections'] = [x for x in plan['sections'] if x['type'] != 'story']   # 근거 없는 이야기는 버린다
     log('검사 중… (금지어·숫자)')
     checks = check(plan, facts, banned)
     try:
