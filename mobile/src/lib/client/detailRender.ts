@@ -290,7 +290,18 @@ const BLOCKS: Record<string, (g: G, s: Section, rc: RC) => boolean> = {
     g.text(rc.plan.headline || s.title, { size: SIZE.h1, weight: 800, color: t.fg, align: 'center', lh: 1.28, balance: true });
     if (rc.plan.subcopy) { g.space(22); g.text(rc.plan.subcopy, { size: SIZE.sub, color: t.sub, align: 'center', lh: 1.5 }); }
     if (p) { g.space(52); g.pic(p, CW, 780); }
-    if (s.body) { g.space(40); g.text(s.body, { size: SIZE.body, color: t.sub, align: 'center', lh: 1.6 }); }
+    if (s.body) { g.space(40); g.text(s.body, { size: SIZE.body, color: t.fg, align: 'center', lh: 1.6 }); }
+    if (items(s).length) {                  // 핵심 3줄 요약 — 첫 화면에서 바로 판단하게
+      g.space(36);
+      g.box(PAD, CW, 30, t.card, () => {
+        items(s).slice(0, 4).forEach((it, i) => {
+          if (i) g.space(16);
+          const y0 = g.y, lh = Math.round(SIZE.item * 1.45);
+          g.check(PAD + 30 + 20, y0 + lh / 2, 20);
+          g.text(it, { size: SIZE.item, weight: 700, color: t.fg, x: PAD + 30 + 58, w: CW - 60 - 58 });
+        });
+      }, t.line);
+    }
     return true;
   },
   empathy(g, s, rc) {

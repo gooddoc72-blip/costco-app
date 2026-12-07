@@ -359,10 +359,10 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                   </span>
                 </div>
                 <input value={s.title} onChange={e => setSec(i, { title: e.target.value })} placeholder="제목" className={inp} />
-                {(s.body || !s.items.length) && (
+                {(s.body || !s.items.length || s.type === 'hero') && (
                   <textarea value={s.body} rows={2} onChange={e => setSec(i, { body: e.target.value })} placeholder="본문" className={inp} />
                 )}
-                {(!!s.items.length || ['empathy', 'features', 'howto', 'fit'].includes(s.type)) && (
+                {(!!s.items.length || ['hero', 'empathy', 'features', 'howto', 'fit'].includes(s.type)) && (
                   <textarea value={s.items.join('\n')} rows={Math.max(2, s.items.length)} placeholder="항목 (한 줄에 하나)"
                     onChange={e => setSec(i, { items: e.target.value.split('\n') })} className={inp} />
                 )}
