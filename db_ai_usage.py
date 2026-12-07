@@ -39,8 +39,13 @@ DEFAULT_PRICES = {
     'claude-opus-5-5':   {'in': 4.00, 'out': 20.00},
     'claude-sonnet-5-5': {'in': 2.00, 'out': 10.00},
     'claude-haiku-5-5':  {'in': 0.10, 'out': 0.50},
-    'gemini-flash':      {'in': 0.0,  'out': 0.0},
-    'gemini-pro':        {'in': 0.0,  'out': 0.0},
+    # Gemini — 실제 호출 모델명 그대로(12/7, 구글 요금표 유료·Standard). 예전 'gemini-flash'
+    #   키는 실제 이름과 접두사가 안 맞아 Gemini 호출이 전부 0원으로 잡혔다(한도도 안 줄었다).
+    #   gemini-3.8-flash는 2027-01-01부터 입력 1.50 / 출력 7.50으로 오른다 — 그때 관리자 화면에서 고친다.
+    'gemini-3.1-flash-lite':  {'in': 0.25, 'out': 1.50},
+    'gemini-3.8-flash':       {'in': 0.75, 'out': 3.75},
+    'gemini-2.5-flash-image': {'in': 0.30, 'out': 30.00},   # 이미지 출력 $30/1M(1장 1290토큰 ≈ $0.039)
+    'gemini-omni-1.2-flash':  {'in': 1.50, 'out': 12.00},   # 영상 출력 $12/1M(720p 1초 5,792토큰)
 }
 # 캐시 토큰 배율 — 읽기는 입력가의 0.1배, 쓰기는 1.25배.
 CACHE_READ_MULT = 0.10
@@ -245,6 +250,35 @@ def log_usage(username, provider, model, *, feature='', in_tokens=0, out_tokens=
 
 
 # ── 한도 ──────────────────────────────────────────────────────────
+
+def recompute_zero(ym=''):
+    """그 달(기본 이번 달) 0원으로 적힌 호출을 지금 단가로 다시 계산한다 → 바뀐 건수.
+
+    단가 미등록으로 0원이 된 Gemini 호출을 소급하려고 둔다. 토큰은 정확히 남아 있다.
+    지난달은 이미 청구했을 수 있으니 기본은 이번 달만 — 금액이 있는 행은 건드리지 않는다.
+    """
+    ym = ym or _ym()
+    prices, fx, mg = get_prices(), get_usd_krw(), get_margin_pct()
+
+    def _do():
+        conn = get_auth_db()
+        try:
+            _ensure(conn)
+            rows = conn.execute(
+                "SELECT id, model, in_tokens, out_tokens, cache_read, cache_write FROM ai_usage_log "
+                " WHERE ym=? AND COALESCE(cost_krw,0)=0", (ym,)).fetchall()
+            n = 0
+            for rid, model, it, ot, cr, cw in rows:
+                krw = cost_krw(model, it, ot, cr, cw, prices=prices, fx=fx, margin_pct=mg)
+                if krw:
+                    conn.execute("UPDATE ai_usage_log SET cost_krw=? WHERE id=?", (krw, rid))
+                    n += 1
+            conn.commit()
+            return n
+        finally:
+            conn.close()
+    return retry_on_lock(_do)
+
 
 def month_cost(username, ym='', group=None):
     """그 달 누적 실비(원). group: None=전체, 'design'=상세페이지 제작, 'general'=그 밖."""

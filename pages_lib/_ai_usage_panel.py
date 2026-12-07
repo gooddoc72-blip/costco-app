@@ -114,6 +114,12 @@ def render(key_prefix="aiu", nested=False):
             st.rerun()
         st.caption("모델명은 **앞부분만 맞으면** 됩니다 — 'claude-haiku-4-5'로 넣어 두면 "
                    "'claude-haiku-4-5-20251001' 호출도 이 단가를 씁니다.")
+        st.caption("gemini-3.8-flash는 **2027-01-01부터 입력 1.50 / 출력 7.50**으로 오릅니다 — 그날 고쳐 주세요.")
+        if st.button("🔁 이번 달 0원 기록 다시 계산", key=f"{key_prefix}_recalc",
+                     help="단가가 없어 0원으로 적힌 이번 달 호출을 지금 단가로 다시 계산합니다. "
+                          "금액이 이미 있는 기록과 지난달은 건드리지 않습니다. 사용자 AI 한도에도 바로 반영됩니다."):
+            _n = U.recompute_zero()
+            st.success(f"✅ {_n}건 다시 계산했습니다." if _n else "다시 계산할 0원 기록이 없습니다 (단가가 아직 0인 모델은 그대로 0원).")
 
     if not _rows:
         return _rows
