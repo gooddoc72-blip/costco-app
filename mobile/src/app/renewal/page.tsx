@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
+import AiGate from '@/components/detail/AiGate';
 import DesignPlan, { DesignHook } from '@/components/detail/DesignPlan';
 import { ddesign, RenewalProduct, RenewalBackup } from '@/lib/client/ddesign';
 import { num } from '@/lib/fmt';
@@ -21,7 +22,7 @@ async function urlFile(u: string, i: number): Promise<File> {
 const LV: Record<string, string> = { bad: 'bg-red-50 text-red-700', warn: 'bg-amber-50 text-amber-800', info: 'bg-gray-50 text-gray-600', good: 'bg-green-50 text-green-800' };
 const IC: Record<string, string> = { bad: '⛔', warn: '⚠️', info: 'ℹ️', good: '✅' };
 
-export default function RenewalPage() {
+function RenewalPageInner() {
   const [no, setNo] = useState('');
   const [p, setP] = useState<RenewalProduct | null>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -146,4 +147,9 @@ export default function RenewalPage() {
       <BottomNav />
     </>
   );
+}
+
+// 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
+export default function RenewalPage() {
+  return <AiGate title="🔁 상세페이지 리뉴얼"><RenewalPageInner /></AiGate>;
 }

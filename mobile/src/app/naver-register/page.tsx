@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
+import AiGate from '@/components/detail/AiGate';
 import { num } from '@/lib/fmt';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { nreg, waitJob, NregStatus, NregPreview, NregResult, Img, Tag, NregPresets, Delivery, Benefits } from '@/lib/client/nreg';
@@ -59,7 +60,7 @@ function blockedNow(st: NregStatus) {
   return !st.has_key || !st.has_ai || !!st.quota?.blocked;
 }
 
-export default function NaverRegisterPage() {
+function NaverRegisterPageInner() {
   const [st, setSt] = useState<NregStatus | null>(null);
   const [prod, setProd] = useState<File[]>([]);
   const [price, setPrice] = useState<File | null>(null);
@@ -581,4 +582,9 @@ function BenefitBox({ ps, b, onChange }: { ps: NregPresets; b: Benefits; onChang
       </div>
     </details>
   );
+}
+
+// 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
+export default function NaverRegisterPage() {
+  return <AiGate title="📷 사진으로 네이버 등록"><NaverRegisterPageInner /></AiGate>;
 }

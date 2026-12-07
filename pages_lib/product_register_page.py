@@ -28,8 +28,9 @@ def _planned(c, connected):
 
 def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     # 🎨 상세페이지 기능(기획안·디자인·연출사진·에이전시·리뉴얼·성과)은 새 화면(/m)에만 있다 — PC에서도 브라우저로 연다
-    #   관리자 공용 AI 키를 쓰는 기능이라 메뉴는 관리자에게만 보인다(12/7).
-    if IS_ADMIN:
+    #   관리자 공용 AI 키를 쓰는 기능이라 관리자 + 관리자가 오픈한 사용자에게만 보인다(12/7, ai_access).
+    import ai_access
+    if ai_access.is_open(USERNAME, IS_ADMIN):
         st.markdown(
             "🎨 **상세페이지 디자인** (새 화면, PC 브라우저에서도 됩니다) — "
             "[📷 사진 등록 + 기획안·디자인](/m/naver-register) · [🔁 리뉴얼](/m/renewal) · "

@@ -8,10 +8,11 @@ import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
+import AiGate from '@/components/detail/AiGate';
 import { ddesign, PerfItem } from '@/lib/client/ddesign';
 import { num } from '@/lib/fmt';
 
-export default function DetailPerfPage() {
+function DetailPerfPageInner() {
   const [days, setDays] = useState(14);
   const [items, setItems] = useState<PerfItem[] | null>(null);
   const [err, setErr] = useState('');
@@ -68,4 +69,9 @@ export default function DetailPerfPage() {
       <BottomNav />
     </>
   );
+}
+
+// 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
+export default function DetailPerfPage() {
+  return <AiGate title="📈 상세페이지 성과"><DetailPerfPageInner /></AiGate>;
 }

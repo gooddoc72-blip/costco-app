@@ -262,6 +262,16 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     st.divider()
     st.subheader("👥 사용자 목록")
     users = get_all_users()
+    # 🎨 상세페이지 AI 사용 요청 — 비용을 받은 뒤 아래 사용자 칸에서 '상세페이지 AI 오픈'을 켠다(12/7)
+    try:
+        import ai_access as _aa
+        _aireq = [(u, _aa.status(u['username'])['requested_at']) for u in users if not u['is_admin']]
+        _aireq = [(u, t) for u, t in _aireq if t and not _aa.is_open(u['username'])]
+        if _aireq:
+            st.warning("📩 **상세페이지 AI 사용 요청** — 비용을 받은 뒤 해당 사용자 칸에서 오픈하세요: "
+                       + ", ".join(f"{u['display_name']}({u['username']}) {t}" for u, t in _aireq))
+    except Exception:
+        pass
     status_labels = {'active': '✅ 활성', 'pending': '⏳ 대기', 'rejected': '❌ 거절'}
     for u in users:
         role = "👑 관리자" if u['is_admin'] else "👤 일반"
@@ -402,6 +412,20 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 if _cmo_new != _cmo_cur:
                     set_setting(u['username'], 'cafe24_menu_open', '1' if _cmo_new else '0')
                     st.success("✅ 카페24 메뉴 오픈됨" if _cmo_new else "🙈 카페24 메뉴 숨김 처리됨")
+                    st.rerun()
+
+                # ── 🎨 상세페이지 AI(사진 등록·기획안·디자인·연출사진·영상·리뉴얼) 오픈/숨김 ──
+                #   관리자 공용 AI 키를 쓴다 — 사용 요청을 받고 비용을 확인한 뒤 연다(12/7).
+                import ai_access as _aa2
+                _ads = _aa2.status(u['username'])
+                _ado_new = st.checkbox(
+                    "🎨 상세페이지 AI 오픈" + (f"  (📩 {_ads['requested_at']} 사용 요청)" if _ads['requested_at'] and not _ads['open'] else ""),
+                    value=_ads['open'], key=f"aidesign_{u['username']}",
+                    help="켜면 이 사용자에게 사진 등록 AI·상세페이지 기획안·디자인·연출사진·영상·리뉴얼·스튜디오·성과가 열립니다. "
+                         "AI 실비는 사용자별로 기록돼 포장 관리 › AI비로 청구됩니다. 끄면 즉시 막힙니다.")
+                if _ado_new != _ads['open']:
+                    _aa2.set_open(u['username'], _ado_new)
+                    st.success("✅ 상세페이지 AI 오픈됨" if _ado_new else "🙈 상세페이지 AI 닫힘")
                     st.rerun()
 
                 # ── 🛍 코스트코 상품 네이버 자동 등록(Task 7) 사용 허용/해제 ──

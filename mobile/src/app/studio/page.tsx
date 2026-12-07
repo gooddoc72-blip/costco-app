@@ -7,9 +7,10 @@
 import { useMemo, useState } from 'react';
 import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
+import AiGate from '@/components/detail/AiGate';
 import DesignPlan from '@/components/detail/DesignPlan';
 
-export default function StudioPage() {
+function StudioPageInner() {
   const [files, setFiles] = useState<File[]>([]);
   const [name, setName] = useState('');
   const [volume, setVolume] = useState('');
@@ -84,4 +85,9 @@ export default function StudioPage() {
       <BottomNav />
     </>
   );
+}
+
+// 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
+export default function StudioPage() {
+  return <AiGate title="🧪 상세페이지 스튜디오"><StudioPageInner /></AiGate>;
 }

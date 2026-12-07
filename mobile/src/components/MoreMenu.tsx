@@ -1,23 +1,24 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { X, Package, CreditCard, TrendingUp, Settings, Crown, Receipt, Tag, ScanLine, LogOut, User, Store } from 'lucide-react';
 import { logout } from '@/lib/logout';
+import { aiAccess, AiAccess, AiRequestBox } from '@/components/detail/AiGate';
 
 interface Props { open: boolean; onClose: () => void }
 
 const sections: Array<{
   title: string;
-  links: Array<{ href: string; label: string; icon: any; desc?: string }>;
+  links: Array<{ href: string; label: string; icon: any; desc?: string; ai?: boolean }>;
 }> = [
   {
     title: '데이터',
     links: [
       { href: '/register', label: '상품등록', icon: Store, desc: '네이버·쿠팡·11번가·G마켓·오늘의집 — 채널별 등록' },
-      { href: '/renewal', label: '상세페이지 리뉴얼', icon: Store, desc: '이미 올린 네이버 상품 상세페이지 진단·새 디자인 교체' },
-      { href: '/studio', label: '상세페이지 스튜디오', icon: Store, desc: '사입·자체 브랜드 상품 상세페이지 이미지 만들기(내려받기)' },
-      { href: '/detail-perf', label: '상세페이지 성과', icon: TrendingUp, desc: '디자인 등록·리뉴얼 전후 주문 비교' },
+      { href: '/renewal', ai: true, label: '상세페이지 리뉴얼', icon: Store, desc: '이미 올린 네이버 상품 상세페이지 진단·새 디자인 교체' },
+      { href: '/studio', ai: true, label: '상세페이지 스튜디오', icon: Store, desc: '사입·자체 브랜드 상품 상세페이지 이미지 만들기(내려받기)' },
+      { href: '/detail-perf', ai: true, label: '상세페이지 성과', icon: TrendingUp, desc: '디자인 등록·리뉴얼 전후 주문 비교' },
       { href: '/products', label: '제품 DB', icon: Package, desc: '단가/분할수량 관리' },
       { href: '/settlement', label: '정산 매칭', icon: CreditCard, desc: 'CSV 업로드 + 매칭' },
       { href: '/rank', label: '키워드 순위', icon: TrendingUp, desc: '검색 노출 추적' },
@@ -45,6 +46,9 @@ const sections: Array<{
 export default function MoreMenu({ open, onClose }: Props) {
   const router = useRouter();
   const [out, setOut] = useState(false);
+  // 🎨 상세페이지 AI 메뉴는 관리자 + 관리자가 오픈한 사용자에게만(12/7). 닫혀 있으면 '사용 요청' 칸을 보인다.
+  const [ai, setAi] = useState<AiAccess | null>(null);
+  useEffect(() => { if (open && !ai) aiAccess.get().then(setAi).catch(() => {}); }, [open, ai]);
   if (!open) return null;
   const doLogout = async () => {
     if (out || !confirm('로그아웃할까요?')) return;
@@ -62,11 +66,12 @@ export default function MoreMenu({ open, onClose }: Props) {
           <div className="font-semibold text-gray-900">더보기</div>
           <button onClick={onClose}><X size={20} className="text-gray-400" /></button>
         </div>
+        {ai && !ai.open && <details className="mb-4 text-sm"><summary className="cursor-pointer text-gray-600">🎨 상세페이지 AI (관리자 승인 필요) — 사용 요청</summary><div className="mt-2"><AiRequestBox a={ai} onChange={setAi} /></div></details>}
         {sections.map(sec => (
           <div key={sec.title} className="mb-4">
             <div className="text-[11px] font-semibold text-gray-500 mb-1">{sec.title}</div>
             <ul className="grid grid-cols-2 gap-2">
-              {sec.links.map(l => (
+              {sec.links.filter(l => !l.ai || ai?.open).map(l => (
                 <li key={l.href}>
                   <Link href={l.href} onClick={onClose}
                     className="block border border-gray-200 rounded-lg p-3 hover:bg-gray-50">
