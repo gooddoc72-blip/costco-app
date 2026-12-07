@@ -5,7 +5,7 @@
  * 화면 값(상품명·용량·한글표시사항·배송 설정…) → 서버가 사실표(F1~)를 만들고 AI 기획안을 받는다.
  * 금지어·사실표에 없는 숫자는 서버가 검사해 경고로 보여 준다(막지는 않는다).
  * 고친 뒤 '상세설명 채우기'로 지금 등록 흐름의 상세설명 글에 넣는다 —
- * 디자인 이미지(B단계)가 생기기 전까지 기획안을 실제 등록에 쓰는 길이다.
+ * 또는 🖼 디자인 이미지(B단계)를 그려 등록 때 상세페이지로 쓴다(onDesign).
  */
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
@@ -13,16 +13,23 @@ import Link from 'next/link';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { waitJob, Delivery } from '@/lib/client/nreg';
 import { ddesign, Plan, Section, Check, Fact, PlanResult, DesignMeta } from '@/lib/client/ddesign';
+import { renderDesign, designText, filePic, THEMES, Rendered } from '@/lib/client/detailRender';
 
 export interface DesignInput {
   photo: File | undefined; name: string; volume: string; brand: string; manufacturer: string;
   cat_full: string; sale: number; delivery: Delivery | null; rows: [string, string][];
+  photos: File[];
 }
+
+/** 등록 직전에 부모(등록 화면)가 부른다 — 최신 기획안으로 다시 그려 한 장씩 올리고 주소를 돌려준다. */
+export interface DesignOut { imgs: string[]; text: string; log_id: number | null; tone: string }
+export interface DesignHook { count: number; make: (onMsg: (m: string) => void) => Promise<DesignOut> }
 
 const inp = 'w-full border border-gray-200 rounded px-2 py-1 text-xs';
 
-export default function DesignPlan({ input, disabled, onUseText }: {
+export default function DesignPlan({ input, disabled, onUseText, onDesign }: {
   input: DesignInput; disabled: boolean; onUseText: (t: string) => void;
+  onDesign?: (d: DesignHook | null) => void;
 }) {
   const [meta, setMeta] = useState<DesignMeta | null>(null);
   const [source, setSource] = useState('costco');
@@ -33,6 +40,54 @@ export default function DesignPlan({ input, disabled, onUseText }: {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [checks, setChecks] = useState<Check[]>([]);
   const [used, setUsed] = useState('');
+  // 🖼 디자인 이미지 (B단계)
+  const [view, setView] = useState<Rendered[] | null>(null);
+  const [rbusy, setRbusy] = useState(false);
+  const [mix, setMix] = useState(true);
+  const [useD, setUseD] = useState(false);
+  const live = useRef({ plan, res, mix, photos: input.photos });
+  live.current = { plan, res, mix, photos: input.photos };
+
+  async function renderNow() {
+    const L = live.current;
+    if (!L.plan) throw new Error('기획안이 없습니다');
+    const pics = await Promise.all(L.photos.slice(0, 6).map(f => filePic(f)));
+    return renderDesign(L.plan, pics, { mix: L.mix });
+  }
+  async function draw() {
+    setRbusy(true); setErr('');
+    try { setView(await renderNow()); } catch (e) { setErr('디자인 그리기 실패: ' + (e as Error).message); }
+    finally { setRbusy(false); }
+  }
+  // 미리보기를 연 뒤에는 고칠 때마다 0.8초 뒤 다시 그린다
+  useEffect(() => {
+    if (!view) return;
+    const t = setTimeout(() => { renderNow().then(setView).catch(() => {}); }, 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan, mix]);
+
+  const hook = useRef<DesignHook['make']>(async (onMsg) => {
+    onMsg('디자인 이미지 그리는 중…');
+    const r = await renderNow();
+    const L = live.current;
+    if (!r.length || !L.plan) throw new Error('디자인 이미지가 없습니다');
+    const imgs: string[] = [];
+    for (let i = 0; i < r.length; i++) {
+      onMsg(`디자인 이미지 올리는 중… ${i + 1}/${r.length}`);
+      imgs.push((await ddesign.upload(r[i].jpeg.split(',')[1] || '', i)).url);
+    }
+    return { imgs, text: designText(L.plan), log_id: L.res?.log_id ?? null, tone: L.plan.tone };
+  });
+  useEffect(() => {
+    onDesign?.(useD && view?.length ? { count: view.length, make: hook.current } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useD, view?.length]);
+  function toggleUse(on: boolean) {
+    const bad = checks.filter(c => c.level === 'bad').length;
+    if (on && bad && !confirm(`위반 소지 ${bad}건이 남아 있습니다. 그래도 이 디자인으로 등록할까요?`)) return;
+    setUseD(on);
+  }
 
   useEffect(() => { ddesign.meta().then(setMeta).catch(() => {}); }, []);
 
@@ -209,10 +264,49 @@ export default function DesignPlan({ input, disabled, onUseText }: {
               </ul>
             </details>
 
+            <div className="border-t border-violet-100 pt-2 space-y-2">
+              <div className="text-xs font-semibold">🖼 디자인 이미지 <span className="font-normal text-gray-500">(860px · 섹션마다 한 장)</span></div>
+              <div className="flex flex-wrap gap-1">
+                {Object.entries(THEMES).map(([k, v]) => (
+                  <button key={k} onClick={() => set({ tone: k })}
+                    className={clsx('text-[11px] rounded-full pl-1.5 pr-2 py-0.5 border flex items-center gap-1',
+                      plan.tone === k ? 'border-violet-600 bg-violet-50 font-semibold' : 'border-gray-200')}>
+                    <span className="w-3 h-3 rounded-full border" style={{ background: v.bg, borderColor: v.accent, boxShadow: `inset 0 0 0 3px ${v.accent}` }} />
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-1 text-xs text-gray-600">
+                <input type="checkbox" checked={mix} onChange={e => setMix(e.target.checked)} /> 제품 사진의 대표색을 보조색으로 섞기
+              </label>
+              <button onClick={draw} disabled={rbusy || !input.photos.length}
+                className="w-full bg-violet-100 text-violet-900 rounded-lg py-2 text-sm disabled:opacity-40">
+                {rbusy ? '⏳ 그리는 중…' : view ? '🔄 디자인 다시 그리기' : '🖼 디자인 미리보기'}
+              </button>
+              {view && (
+                <>
+                  <div className="text-[11px] text-gray-500">
+                    {view.length}장 · 약 {Math.round(view.reduce((a, r) => a + r.jpeg.length * 0.75, 0) / 1024)}KB ·
+                    아래 크기가 손님 휴대폰에서 보이는 크기입니다. 고치면 자동으로 다시 그립니다.
+                    {plan.sections.some(s => s.type === 'lifestyle') && ' 연출사진(lifestyle) 섹션은 다음 단계 전까지 빠집니다.'}
+                  </div>
+                  <div className="rounded-lg overflow-hidden border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {view.map((r, i) => <img key={i} src={r.jpeg} alt={r.title || r.type} className="block w-full" />)}
+                  </div>
+                  <label className={clsx('flex items-start gap-2 rounded-lg p-2 text-sm', useD ? 'bg-violet-100' : 'bg-violet-50')}>
+                    <input type="checkbox" className="mt-1" checked={useD} onChange={e => toggleUse(e.target.checked)} />
+                    <span><b>등록할 때 이 디자인으로 상세페이지 만들기</b><br />
+                      <span className="text-[11px] text-gray-600">등록 버튼을 누르면 디자인 이미지를 한 장씩 네이버에 올리고, 상세설명 글·제품사진 묶음 대신 이 디자인이 들어갑니다.
+                        제품 상세정보 표와 상단·하단 공통 이미지는 그대로 붙습니다.</span></span>
+                  </label>
+                </>
+              )}
+            </div>
+
             <button onClick={useText} className="w-full border border-violet-400 text-violet-800 rounded-lg py-2 text-sm">
-              📝 이 기획안으로 상세설명 채우기
+              📝 이 기획안으로 상세설명 채우기 <span className="text-[11px]">(디자인 없이 글만)</span>
             </button>
-            <div className="text-[11px] text-gray-400">디자인 이미지(860px)는 다음 단계에서 붙습니다. 지금은 기획안의 글이 상세설명으로 들어갑니다.</div>
             {used && <div className="text-xs text-green-700">{used}</div>}
           </div>
         )}

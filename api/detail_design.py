@@ -71,6 +71,42 @@ def text(req: CheckReq, user: dict = Depends(require_login)):
     return {'text': dd.plan_to_text(req.plan)}
 
 
+class UploadReq(BaseModel):
+    image: dict                        # {name, content_b64} — 화면이 그린 860px 디자인 이미지 1장
+
+
+@router.post("/upload")
+def upload(req: UploadReq, user: dict = Depends(require_login)):
+    """🖼 디자인 이미지 1장 → 네이버 이미지 서버(본인 스토어 키). 등록 직전에 화면이 한 장씩 부른다.
+    상세용이라 정사각 자르기 없이 원본 그대로(square=False) 올린다."""
+    import os
+    import tempfile
+    import naver_api
+    import photo_register_service as prs
+    from api.naver_reg import _bytes, Img
+    b, _mt = _bytes(Img(**req.image))
+    if len(b) > 3_000_000:
+        raise HTTPException(status_code=400, detail='디자인 이미지가 너무 큽니다 (3MB 초과)')
+    s, _ak, _gk = prs._keys(user["username"])
+    api_id, api_secret = s.get('api_client_id', ''), s.get('api_client_secret', '')
+    if not (api_id and api_secret):
+        raise HTTPException(status_code=400, detail='네이버 커머스 API 키가 없습니다 (설정에서 먼저 넣어 주세요)')
+    fd, tp = tempfile.mkstemp(suffix='.jpg')
+    os.close(fd)
+    try:
+        with open(tp, 'wb') as w:
+            w.write(b)
+        u, e = naver_api.upload_product_image(api_id, api_secret, tp, square=False)
+    finally:
+        try:
+            os.remove(tp)
+        except Exception:
+            pass
+    if not u:
+        raise HTTPException(status_code=502, detail=f'디자인 이미지 업로드 실패: {e or "네이버 응답 없음"}')
+    return {'url': u}
+
+
 @router.get("/meta")
 def meta(user: dict = Depends(require_login)):
     return {'tones': dd.TONES, 'sections': dd.SECTION_TYPES, 'sources': dd.SOURCES,

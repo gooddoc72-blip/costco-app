@@ -18,6 +18,7 @@ export interface Plan {
 export interface Check { level: 'bad' | 'warn' | 'info'; where: string; msg: string }
 export interface PlanResult {
   plan: Plan; checks: Check[]; facts: Fact[]; version: number; cat_key: string; provider: string;
+  log_id: number | null;
 }
 export interface DesignMeta {
   tones: Record<string, string>; sections: Record<string, string>;
@@ -37,6 +38,9 @@ export interface PlanReq {
 
 const B = '/api/nreg/design';
 export const ddesign = {
+  /** 🖼 디자인 이미지 1장(860px JPEG) → 네이버 이미지 주소. 등록 직전에 한 장씩. */
+  upload: (jpeg_b64: string, i: number) =>
+    call<{ url: string }>('POST', `${B}/upload`, { image: { name: `design${i}.jpg`, content_b64: jpeg_b64 } }),
   meta: () => call<DesignMeta>('GET', `${B}/meta`),
   plan: (r: PlanReq) => call<{ job: string }>('POST', `${B}/plan`, r),
   check: (plan: Plan, facts: Fact[]) => call<{ checks: Check[] }>('POST', `${B}/check`, { plan, facts }),

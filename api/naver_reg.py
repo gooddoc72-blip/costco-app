@@ -176,6 +176,10 @@ class RegReq(BaseModel):
     ai_tags: bool = True                          # 태그가 비었으면 등록 때 AI가 만든다
     delivery: Optional[dict] = None               # 🚚 이 건 배송 설정(없으면 저장된 기본값)
     benefits: Optional[dict] = None               # 🎁 이 건 혜택 포인트(없으면 저장된 기본값)
+    design_imgs: Optional[List[str]] = None       # 🎨 디자인 이미지(이미 네이버에 올린 주소, 위→아래 순서)
+    design_text: str = ""                         # 🎨 검색·화면낭독용 글(헤드카피·핵심 특징)
+    design_log_id: Optional[int] = None           # 🎨 어느 기획안으로 만들었나(detail_design_log.id)
+    design_tone: str = ""
 
 
 @router.post("/register")

@@ -24,7 +24,7 @@ export interface NregPreview {
 export interface Tag { code: number | null; text: string; volume?: number }
 export interface NregResult {
   origin_no: string; name: string; sale: number; images: number; tags: number;
-  price_msg: string; warning: string;
+  price_msg: string; warning: string; design_images?: number;
 }
 export interface Delivery {
   ship_cost: number; fee_type: string; base_fee: number; repeat_quantity: number;

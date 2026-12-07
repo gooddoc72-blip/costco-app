@@ -18,7 +18,7 @@ import BottomNav from '@/components/BottomNav';
 import { num } from '@/lib/fmt';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { nreg, waitJob, NregStatus, NregPreview, NregResult, Img, Tag, NregPresets, Delivery, Benefits } from '@/lib/client/nreg';
-import DesignPlan from '@/components/detail/DesignPlan';
+import DesignPlan, { DesignHook, DesignOut } from '@/components/detail/DesignPlan';
 
 async function toImg(f: File, i: number): Promise<Img> {
   return { name: `p${i}.jpg`, content_b64: await shrinkJpegB64(f, 1600) };
@@ -154,7 +154,7 @@ export default function NaverRegisterPage() {
         {pv && <PreviewForm key={pv.costco_no + pv.name} pv={pv} prod={prod} labelFile={label} busy={busy} setBusy={setBusy}
           setMsg={setMsg} setErr={setErr} blocked={blocked}
           onDone={r => reset(`✅ 네이버 등록 완료 #${r.origin_no || '번호 미수신'} — ${r.name} / ${num(r.sale)}원 · 사진 ${r.images}장`
-            + (r.tags ? ` · 태그 ${r.tags}개` : '') + (r.price_msg ? ` · ${r.price_msg}` : '')
+            + (r.design_images ? ` · 🎨 디자인 상세 ${r.design_images}장` : '') + (r.tags ? ` · 태그 ${r.tags}개` : '') + (r.price_msg ? ` · ${r.price_msg}` : '')
             + (r.warning ? ` · ⚠️ ${r.warning}` : '') + ' — 다음 상품을 올리세요.')} />}
       </main>
       <BottomNav />
@@ -193,6 +193,8 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
   const [sale, setSale] = useState(pv.sale);
   const [mi, setMi] = useState<{ margin: number; margin_rate: number } | null>(null);
   const [desc, setDesc] = useState(pv.desc || '');
+  const design = useRef<DesignHook | null>(null);      // 🎨 디자인으로 등록(켜면 상세 HTML이 디자인 이미지로)
+  const [dN, setDN] = useState(0);
   const [rows, setRows] = useState<[string, string][]>(pv.spec_rows || []);
   const [rowsSrc, setRowsSrc] = useState<string>(pv.spec_src || '');
   const [food, setFood] = useState(pv.food);
@@ -284,6 +286,7 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
     try {
       const images: Img[] = [];
       for (let i = 0; i < prod.length; i++) images.push({ name: `p${i}.jpg`, content_b64: await shrinkJpegB64(prod[i], 1600) });
+      const dz: DesignOut | null = design.current ? await design.current.make(setMsg) : null;
       const { job } = await nreg.register({
         images, name: name.trim(), name_raw: pv.name_raw || pv.name, volume: vol.trim(), sale_price: sale,
         cost_tag: pv.cost_tag, customer_ship: cship, cat_id: cat.id.trim(), cat_full: cat.full,
@@ -291,6 +294,7 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
         desc, food, spec_rows: rows.filter(([k, v]) => k.trim() && v.trim()),
         tags: tags.map(t => ({ code: t.code, text: t.text })), ai_desc: true, ai_tags: true,
         delivery: dlv, benefits: ps ? bn : null,
+        ...(dz ? { design_imgs: dz.imgs, design_text: dz.text, design_log_id: dz.log_id, design_tone: dz.tone } : {}),
       });
       onDone(await waitJob<NregResult>(job, setMsg));
     } catch (e) { setErr('등록 실패: ' + (e as Error).message); }
@@ -427,8 +431,9 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
       {/* 🎨 상세페이지 기획안 (선택) — 고친 결과를 상세설명에 넣는다 */}
       <DesignPlan disabled={busy || !!sub}
         input={{ photo: prod[0], name, volume: vol, brand, manufacturer: maker, cat_full: cat.full,
-          sale, delivery: dlv, rows }}
-        onUseText={t => setDesc(t)} />
+          sale, delivery: dlv, rows, photos: prod }}
+        onUseText={t => setDesc(t)}
+        onDesign={d => { design.current = d; setDN(d ? d.count : 0); }} />
 
       {/* 🏷 연관태그 */}
       <div className="border rounded-lg p-2 space-y-1">
@@ -456,7 +461,7 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
 
       <button onClick={register} disabled={!can}
         className="w-full bg-green-600 text-white rounded-lg py-3 font-medium disabled:opacity-40">
-        {busy ? '⏳ 등록 중…' : `🛍 ${num(sale)}원으로 네이버 등록 (사진 ${prod.length}장)`}
+        {busy ? '⏳ 등록 중…' : `🛍 ${num(sale)}원으로 네이버 등록 (사진 ${prod.length}장${dN ? ` · 🎨 디자인 ${dN}장` : ''})`}
       </button>
     </section>
   );

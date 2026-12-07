@@ -618,7 +618,7 @@ F7 월 검색량 '땅콩버터': 약 4만 (출처: keyword_volume)</pre>
     <tr><td>화면</td><td><code>/m/naver-register</code></td><td>③ 기획안 · ④ 디자인 단계 추가</td></tr>
     <tr><td>관리 화면</td><td><code>/m/admin/detail-prompts</code> (신규)</td><td>프롬프트·금지어·버전 관리, 시험 생성</td></tr>
     <tr><td>디자인 블록</td><td><code>mobile/src/components/detail/*</code></td><td>섹션 블록, 톤별 테마(색·글꼴)</td></tr>
-    <tr><td>이미지 만들기</td><td>휴대폰 브라우저 (html-to-image)</td><td>섹션별 860px로 찍어 JPEG로 바꿔 한 장씩 업로드</td></tr>
+    <tr><td>이미지 만들기</td><td>휴대폰 브라우저 캔버스에 직접 그림 (12/7 변경, 라이브러리 없음)</td><td>섹션별 860px JPEG를 등록 직전에 한 장씩 업로드(정사각 자르기 없이)</td></tr>
     <tr><td>등록</td><td><code>photo_register_service.register</code></td><td>디자인 이미지 주소가 오면 상세 HTML만 새 모양으로 조립</td></tr>
     <tr><td>저장</td><td>auth.db</td><td><code>app_settings</code>: 프롬프트·금지어·버전 / 새 표 <code>detail_design_log</code>: 기획안·톤·프롬프트 버전·방식·단계별 결과(회의록)</td></tr>
     <tr><td>상품·브랜드</td><td>auth.db 새 표</td><td><code>detail_products</code>: 출처(코스트코·사입·브랜드)·사실표·브랜드 연결 / <code>brands</code>: 브랜드 키트. 코스트코 상품은 기존 상품 DB를 가리킵니다</td></tr>

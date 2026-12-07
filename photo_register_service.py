@@ -384,6 +384,36 @@ def build_detail(s, name, imgs, desc="", food_html=""):
     return '<div style="text-align:center">' + ''.join(p) + '</div>'
 
 
+_DESIGN_URL = re.compile(r'^https://[\w.-]+\.pstatic\.net/[^\s"<>\']+$')
+
+
+def design_urls(urls):
+    """화면이 보낸 디자인 이미지 주소 — 우리가 올린 네이버 이미지 주소만 남긴다(HTML에 그대로 들어가므로)."""
+    return [str(u).strip() for u in (urls or []) if _DESIGN_URL.match(str(u).strip())][:20]
+
+
+def build_detail_design(s, urls, text="", spec_html=""):
+    """🎨 디자인 상세 HTML (기획안 §4.6): 상단 공통 → 디자인 이미지(860px, 틈 없이) →
+    검색·화면낭독용 글 → 제품 상세정보 표 → 하단 공통. 상품명·상세설명·제품사진 묶음은 넣지 않는다
+    (디자인 이미지에 헤드카피·사진이 이미 들어 있다)."""
+    top, bottom = s.get('naver_detail_top_img') or '', s.get('naver_detail_bottom_img') or ''
+    p = []
+    if top:
+        p.append(f'<img src="{top}" style="max-width:100%;display:block;margin:0 auto">')
+    for u in urls:
+        p.append(f'<img src="{_hm.escape(u)}" width="860" alt="" style="width:100%;max-width:860px;'
+                 'height:auto;display:block;margin:0 auto;border:0;vertical-align:top">')
+    if text and str(text).strip():
+        safe = _hm.escape(str(text).strip()[:1500]).replace('\n', '<br>')
+        p.append('<div style="font-size:16px;line-height:1.75;text-align:center;'
+                 f'padding:24px 16px;color:#444">{safe}</div>')
+    if spec_html:
+        p.append(spec_html)
+    if bottom:
+        p.append(f'<img src="{bottom}" style="max-width:100%;display:block;margin:0 auto">')
+    return '<div style="text-align:center">' + ''.join(p) + '</div>'
+
+
 def save_costco_price(username, is_admin, costco_no, costco_name, price,
                       naver_no='', barcode=''):
     """PC _save_costco_price와 같다 — 사진등록으로 알게 된 코스트코번호·매장가를 가격 DB에."""
@@ -453,8 +483,9 @@ def register(username, is_admin, imgs, f, log=None):
     if not cdns:
         raise ValueError('이미지 업로드 실패 — 대표이미지를 못 올렸습니다')
 
+    dz = design_urls(f.get('design_imgs'))     # 🎨 디자인 이미지가 오면 상세 HTML을 그 모양으로
     desc = str(f.get('desc') or '').strip()
-    if not desc and f.get('ai_desc') and (ak or gk):
+    if not desc and not dz and f.get('ai_desc') and (ak or gk):
         log('AI 상세설명 작성 중…')
         try:
             d, _ = ai_service.generate_product_description(
@@ -499,8 +530,11 @@ def register(username, is_admin, imgs, f, log=None):
         "barcode": str(f.get('barcode') or ''),
         "seller_tags": tags,
         "food_notice": ({**food, 'volume': vol} if food else None),
-        "detail_html": build_detail(s, name_final, cdns, desc,
-                                    spec_table_html(f.get('spec_rows')) or food_info_html(food)),
+        "detail_html": (
+            build_detail_design(s, dz, f.get('design_text') or '',
+                                spec_table_html(f.get('spec_rows')) or food_info_html(food)) if dz else
+            build_detail(s, name_final, cdns, desc,
+                         spec_table_html(f.get('spec_rows')) or food_info_html(food))),
         "delivery": dlv, "delivery_company": dlv['company'],
         "benefits": benefits or None,
         "shipping_fee": 0, "origin_code": "03",
@@ -515,6 +549,14 @@ def register(username, is_admin, imgs, f, log=None):
     pmsg = save_costco_price(username, is_admin, cno,
                              (f.get('name_raw') or name), int(f.get('cost_tag') or 0),
                              naver_no=origin, barcode=str(f.get('barcode') or ''))
+    if dz:
+        try:
+            import detail_design
+            detail_design.mark_registered(f.get('design_log_id'), username, origin, len(dz),
+                                          str(f.get('design_tone') or ''))
+        except Exception:
+            pass
     return {'origin_no': origin, 'name': name_final, 'sale': sale, 'images': len(cdns),
+            'design_images': len(dz),
             'tags': len(tags), 'price_msg': pmsg,
             'warning': ' · '.join(x for x in [str(res.get('warning') or ''), str(err or '')] if x)}

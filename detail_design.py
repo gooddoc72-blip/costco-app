@@ -364,6 +364,26 @@ def _log(username, source, cat_key, version, provider, name, plan, checks):
         conn.close()
 
 
+def mark_registered(log_id, username, origin_no, n_imgs, tone=''):
+    """디자인으로 등록된 상품을 생성 기록에 잇는다 — 어느 프롬프트 버전·톤으로 만든 상세페이지인지."""
+    if not log_id:
+        return
+    conn = get_auth_db()
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(detail_design_log)")}
+        for c, t in (('origin_no', 'TEXT'), ('design_imgs', 'INTEGER'), ('tone_used', 'TEXT'),
+                     ('registered_at', 'TEXT')):
+            if cols and c not in cols:
+                conn.execute(f"ALTER TABLE detail_design_log ADD COLUMN {c} {t}")
+        conn.execute("UPDATE detail_design_log SET origin_no=?, design_imgs=?, tone_used=?, registered_at=?"
+                     " WHERE id=? AND username=?",
+                     (str(origin_no or ''), int(n_imgs or 0), tone if tone in TONES else '',
+                      datetime.now().strftime('%Y-%m-%d %H:%M:%S'), int(log_id), username))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def generate(username, img, mt, f, source='costco', extra='', log=None):
     """기획안 생성. f: 화면 값(name, volume, brand, manufacturer, cat_full, sale_price,
     delivery, spec_rows, extra_facts). 반환 {plan, checks, facts, version, cat_key, log_id}."""
