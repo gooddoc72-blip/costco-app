@@ -381,8 +381,8 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                     {designOnly ? <span><b>이 디자인으로 교체하기</b><br />
                       <span className="text-[11px] text-gray-600">켜면 아래 교체 버튼이 열립니다. 교체 직전에 디자인 이미지를 한 장씩 네이버에 올립니다.</span></span>
                     : <span><b>등록할 때 이 디자인으로 상세페이지 만들기</b><br />
-                      <span className="text-[11px] text-gray-600">등록 버튼을 누르면 디자인 이미지를 한 장씩 네이버에 올리고, 상세설명 글·제품사진 묶음 대신 이 디자인이 들어갑니다.
-                        제품 상세정보 표와 상단·하단 공통 이미지는 그대로 붙습니다.</span></span>}
+                      <span className="text-[11px] text-gray-600">등록 버튼을 누르면 디자인 이미지를 한 장씩 네이버에 올리고, 상세설명 글 대신 이 디자인이 들어갑니다.
+                        디자인 아래에 찍은 제품 사진 전부·제품 상세정보 표·상단·하단 공통 이미지가 그대로 붙습니다.</span></span>}
                   </label>}
                 </>
               )}
