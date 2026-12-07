@@ -134,11 +134,27 @@ function hsl(r: number, g: number, b: number): [number, number, number] {
 type Wt = 400 | 700 | 800;
 interface TOpt { size: number; weight?: Wt; color: string; align?: 'left' | 'center'; x?: number; w?: number; lh?: number; balance?: boolean }
 
+/**
+ * 줄바꿈 단위로 묶는다 — '한 끼', '3분 끓여', '1개 더'처럼 짧은 말·숫자는 다음 말과 떨어지면 어색하다(12/7).
+ * 한 글자 말(한·두·각·더·꼭·잘·안 등)이나 숫자로만 된 말은 뒤 말과 붙여 한 덩어리로 다룬다.
+ */
+function chunks(para: string): string[] {
+  const ws = para.split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  const short = (s: string) => Array.from(s).length === 1 || /^[\d.,~%+x×-]+$/.test(s);
+  for (let i = 0; i < ws.length; i++) {
+    let w = ws[i], last = w;
+    while (i + 1 < ws.length && short(last)) { last = ws[++i]; w = `${w} ${last}`; }
+    out.push(w);
+  }
+  return out;
+}
+
 function wrap(c: CanvasRenderingContext2D, text: string, w: number): string[] {
   const out: string[] = [];
   for (const para of String(text).split('\n')) {
     let line = '';
-    for (const word of para.split(/\s+/).filter(Boolean)) {
+    for (const word of chunks(para)) {
       const cand = line ? `${line} ${word}` : word;
       if (c.measureText(cand).width <= w) { line = cand; continue; }
       if (line) out.push(line);
@@ -164,7 +180,7 @@ class G {
     const w = o.w ?? CW, x = o.x ?? PAD, lh = Math.round(o.size * (o.lh ?? 1.45));
     this.font(o.size, o.weight ?? 400);
     let ls = wrap(this.c, s, w);
-    if (o.balance && ls.length > 1) {          // 제목: 마지막 줄에 한 단어만 남지 않게 줄 길이를 고르게
+    if ((o.balance || o.align === 'center') && ls.length > 1) {   // 가운데 글: 마지막 줄에 한 단어만 남지 않게 줄 길이를 고르게
       let lo = w * 0.5, hi = w;
       for (let k = 0; k < 8; k++) {
         const mid = (lo + hi) / 2;

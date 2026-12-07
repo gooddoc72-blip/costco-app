@@ -368,12 +368,7 @@ def build_detail(s, name, imgs, desc="", food_html=""):
     p = []
     if top:
         p.append(f'<img src="{top}" style="max-width:100%;display:block;margin:0 auto">')
-    p.append('<div style="font-size:32px;font-weight:800;text-align:center;'
-             f'padding:20px 12px;line-height:1.35">{_hm.escape(name)}</div>')
-    if desc and str(desc).strip():
-        safe = _hm.escape(str(desc).strip()).replace('\n', '<br>')
-        p.append('<div style="font-size:17px;line-height:1.75;text-align:center;'
-                 f'padding:4px 16px 22px;color:#333">{safe}</div>')
+    p.append(_name_desc_html(name, desc))
     for u in imgs:
         p.append(f'<img src="{u}" style="max-width:100%;display:block;'
                  'margin:0 auto 20px;border:1px solid #cccccc">')
@@ -392,22 +387,33 @@ def design_urls(urls):
     return [str(u).strip() for u in (urls or []) if _DESIGN_URL.match(str(u).strip())][:20]
 
 
-def build_detail_design(s, urls, text="", spec_html="", photos=None):
-    """🎨 디자인 상세 HTML (기획안 §4.6): 상단 공통 → 디자인 이미지(860px, 틈 없이) →
-    검색·화면낭독용 글 → 실제 제품 사진(찍어 올린 사진 전부) → 제품 상세정보 표 → 하단 공통.
-    상품명·상세설명 글은 넣지 않는다(디자인 이미지에 헤드카피가 이미 들어 있다).
+def _name_desc_html(name, desc=''):
+    """상세 맨 위 상품명 + 상품 설명 글. keep-all — 한글이 단어 중간에서 줄바꿈되지 않게(12/7)."""
+    out = []
+    if str(name or '').strip():
+        out.append('<div style="font-size:32px;font-weight:800;text-align:center;word-break:keep-all;'
+                   f'padding:24px 16px 12px;line-height:1.35">{_hm.escape(str(name).strip())}</div>')
+    if desc and str(desc).strip():
+        safe = _hm.escape(str(desc).strip()[:1500]).replace('\n', '<br>')
+        out.append('<div style="font-size:17px;line-height:1.75;text-align:center;word-break:keep-all;'
+                   f'padding:4px 20px 24px;color:#333">{safe}</div>')
+    return ''.join(out)
+
+
+def build_detail_design(s, urls, text="", spec_html="", photos=None, name="", desc=""):
+    """🎨 디자인 상세 HTML (기획안 §4.6): 상단 공통 → 상품명 → 상품 설명 글 → 디자인 이미지(860px, 틈 없이)
+    → 실제 제품 사진(찍어 올린 사진 전부) → 제품 상세정보 표 → 하단 공통.
+    상품 설명은 화면의 상세설명(desc)이 있으면 그것, 없으면 기획안 글(text — 검색·화면낭독용).
+    12/7 사용자 요청으로 상품명·설명을 디자인 이미지 위로 올렸다(예전엔 이미지 아래 글만).
     제품 사진은 디자인에 1~2장만 들어가므로 따로 붙인다(12/7 사용자: '촬영한 제품 사진이 등록 안 됨')."""
     top, bottom = s.get('naver_detail_top_img') or '', s.get('naver_detail_bottom_img') or ''
     p = []
     if top:
         p.append(f'<img src="{top}" style="max-width:100%;display:block;margin:0 auto">')
+    p.append(_name_desc_html(name, desc if str(desc or '').strip() else text))
     for u in urls:
         p.append(f'<img src="{_hm.escape(u)}" width="860" alt="" style="width:100%;max-width:860px;'
                  'height:auto;display:block;margin:0 auto;border:0;vertical-align:top">')
-    if text and str(text).strip():
-        safe = _hm.escape(str(text).strip()[:1500]).replace('\n', '<br>')
-        p.append('<div style="font-size:16px;line-height:1.75;text-align:center;'
-                 f'padding:24px 16px;color:#444">{safe}</div>')
     if photos:
         p.append('<div style="font-size:18px;font-weight:700;text-align:center;padding:28px 0 14px;'
                  'color:#333">실제 제품 사진</div>')
@@ -528,7 +534,7 @@ def register(username, is_admin, imgs, f, log=None):
     brand = str(f.get('brand') or '').strip()
 
     spec_html = spec_table_html(f.get('spec_rows')) or food_info_html(food)
-    detail_html = (build_detail_design(s, dz, f.get('design_text') or '', spec_html, cdns) if dz else
+    detail_html = (build_detail_design(s, dz, f.get('design_text') or '', spec_html, cdns, name_final, desc) if dz else
                    build_detail(s, name_final, cdns, desc, spec_html))
     log('네이버에 등록 중…')
     res, err = naver_api.register_product(api_id, api_secret, {
