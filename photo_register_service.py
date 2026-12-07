@@ -520,6 +520,9 @@ def register(username, is_admin, imgs, f, log=None):
     benefits = {k: int(_bn.get(k) or 0) for k in naver_api.BENEFIT_KEYS if int(_bn.get(k) or 0)}
     brand = str(f.get('brand') or '').strip()
 
+    spec_html = spec_table_html(f.get('spec_rows')) or food_info_html(food)
+    detail_html = (build_detail_design(s, dz, f.get('design_text') or '', spec_html) if dz else
+                   build_detail(s, name_final, cdns, desc, spec_html))
     log('네이버에 등록 중…')
     res, err = naver_api.register_product(api_id, api_secret, {
         "reg_user": username,     # 수량을 셀 계정
@@ -530,11 +533,7 @@ def register(username, is_admin, imgs, f, log=None):
         "barcode": str(f.get('barcode') or ''),
         "seller_tags": tags,
         "food_notice": ({**food, 'volume': vol} if food else None),
-        "detail_html": (
-            build_detail_design(s, dz, f.get('design_text') or '',
-                                spec_table_html(f.get('spec_rows')) or food_info_html(food)) if dz else
-            build_detail(s, name_final, cdns, desc,
-                         spec_table_html(f.get('spec_rows')) or food_info_html(food))),
+        "detail_html": detail_html,
         "delivery": dlv, "delivery_company": dlv['company'],
         "benefits": benefits or None,
         "shipping_fee": 0, "origin_code": "03",
@@ -556,7 +555,20 @@ def register(username, is_admin, imgs, f, log=None):
                                           str(f.get('design_tone') or ''))
         except Exception:
             pass
+    cp = None
+    if isinstance(f.get('coupang'), dict) and f['coupang'].get('enabled'):
+        # 🟠 쿠팡에도 — 네이버에 올린 사진·상세 HTML 그대로. 실패해도 네이버 등록은 그대로 둔다.
+        try:
+            import coupang_register_service as crs
+            cp = crs.register(username, {
+                'name': name_final, 'sale_price': int(f['coupang'].get('sale_price') or sale),
+                'brand': brand, 'manufacturer': f.get('manufacturer'), 'barcode': f.get('barcode'),
+                'costco_no': cno, 'model_name': f.get('model_name'), 'volume': vol,
+                'spec_rows': f.get('spec_rows'), 'tags': tags, 'customer_ship': cship, 'delivery': dlv,
+            }, cdns, detail_html, log=log)
+        except Exception as e:
+            cp = {'ok': False, 'error': str(e), 'warnings': []}
     return {'origin_no': origin, 'name': name_final, 'sale': sale, 'images': len(cdns),
-            'design_images': len(dz),
+            'design_images': len(dz), 'coupang': cp,
             'tags': len(tags), 'price_msg': pmsg,
             'warning': ' · '.join(x for x in [str(res.get('warning') or ''), str(err or '')] if x)}

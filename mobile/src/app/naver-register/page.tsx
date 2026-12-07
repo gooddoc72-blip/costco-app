@@ -19,6 +19,7 @@ import { num } from '@/lib/fmt';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { nreg, waitJob, NregStatus, NregPreview, NregResult, Img, Tag, NregPresets, Delivery, Benefits } from '@/lib/client/nreg';
 import DesignPlan, { DesignHook, DesignOut } from '@/components/detail/DesignPlan';
+import CoupangPanel, { CoupangChoice } from '@/components/detail/CoupangPanel';
 
 async function toImg(f: File, i: number): Promise<Img> {
   return { name: `p${i}.jpg`, content_b64: await shrinkJpegB64(f, 1600) };
@@ -154,7 +155,8 @@ export default function NaverRegisterPage() {
         {pv && <PreviewForm key={pv.costco_no + pv.name} pv={pv} prod={prod} labelFile={label} busy={busy} setBusy={setBusy}
           setMsg={setMsg} setErr={setErr} blocked={blocked}
           onDone={r => reset(`✅ 네이버 등록 완료 #${r.origin_no || '번호 미수신'} — ${r.name} / ${num(r.sale)}원 · 사진 ${r.images}장`
-            + (r.design_images ? ` · 🎨 디자인 상세 ${r.design_images}장` : '') + (r.tags ? ` · 태그 ${r.tags}개` : '') + (r.price_msg ? ` · ${r.price_msg}` : '')
+            + (r.design_images ? ` · 🎨 디자인 상세 ${r.design_images}장` : '')
+            + (r.coupang ? (r.coupang.ok ? ` · 🟠 쿠팡 ${r.coupang.requested ? '승인요청' : '임시저장'} #${r.coupang.product_id} (${r.coupang.category})` : ` · ⚠️ 쿠팡 실패: ${r.coupang.error}`) + (r.coupang.warnings?.length ? ` (${r.coupang.warnings.join(' / ')})` : '') : '') + (r.tags ? ` · 태그 ${r.tags}개` : '') + (r.price_msg ? ` · ${r.price_msg}` : '')
             + (r.warning ? ` · ⚠️ ${r.warning}` : '') + ' — 다음 상품을 올리세요.')} />}
       </main>
       <BottomNav />
@@ -195,6 +197,7 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
   const [desc, setDesc] = useState(pv.desc || '');
   const design = useRef<DesignHook | null>(null);      // 🎨 디자인으로 등록(켜면 상세 HTML이 디자인 이미지로)
   const [dN, setDN] = useState(0);
+  const [cp, setCp] = useState<CoupangChoice>({ enabled: false, sale_price: 0 });   // 🟠 쿠팡에도 등록
   const [rows, setRows] = useState<[string, string][]>(pv.spec_rows || []);
   const [rowsSrc, setRowsSrc] = useState<string>(pv.spec_src || '');
   const [food, setFood] = useState(pv.food);
@@ -295,6 +298,7 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
         tags: tags.map(t => ({ code: t.code, text: t.text })), ai_desc: true, ai_tags: true,
         delivery: dlv, benefits: ps ? bn : null,
         ...(dz ? { design_imgs: dz.imgs, design_text: dz.text, design_log_id: dz.log_id, design_tone: dz.tone } : {}),
+        coupang: cp.enabled ? { enabled: true, sale_price: cp.sale_price || sale } : null,
       });
       onDone(await waitJob<NregResult>(job, setMsg));
     } catch (e) { setErr('등록 실패: ' + (e as Error).message); }
@@ -459,9 +463,11 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
         <div className="text-[11px] text-gray-400">초록 = 네이버 태그사전에 있는 태그(검색 반영), 회색 = 직접 입력</div>
       </div>
 
+      <CoupangPanel sale={sale} value={cp} onChange={setCp} disabled={busy || !!sub} />
+
       <button onClick={register} disabled={!can}
         className="w-full bg-green-600 text-white rounded-lg py-3 font-medium disabled:opacity-40">
-        {busy ? '⏳ 등록 중…' : `🛍 ${num(sale)}원으로 네이버 등록 (사진 ${prod.length}장${dN ? ` · 🎨 디자인 ${dN}장` : ''})`}
+        {busy ? '⏳ 등록 중…' : `🛍 ${num(sale)}원으로 네이버${cp.enabled ? '·쿠팡' : ''} 등록 (사진 ${prod.length}장${dN ? ` · 🎨 디자인 ${dN}장` : ''})`}
       </button>
     </section>
   );

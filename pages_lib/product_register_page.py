@@ -18,6 +18,9 @@ def _planned(c, connected):
         st.success("🔑 API 키 연결됨")
     else:
         st.info("🔑 API 키 미연결 — 계정과 키가 준비되면 설정에서 넣습니다")
+    if c['register'] == 'ready':
+        st.success("✅ 모바일 /m 상품등록 › 사진 등록에서 '🟠 쿠팡에도 등록'을 켜면 네이버와 함께 등록됩니다.")
+        return
     st.warning("🛠 이 채널의 상품 등록은 준비 중입니다.")
     if c.get('needs'):
         st.markdown("**등록 기능에 필요한 것**\n" + "\n".join(f"- {n}" for n in c['needs']))

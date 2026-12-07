@@ -11,7 +11,7 @@ import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
 import { nreg, Channel } from '@/lib/client/nreg';
 
-const READY_HREF: Record<string, string> = { naver: '/naver-register' };
+const READY_HREF: Record<string, string> = { naver: '/naver-register', coupang: '/naver-register' };
 
 export default function RegisterHub() {
   const [chs, setChs] = useState<Channel[] | null>(null);

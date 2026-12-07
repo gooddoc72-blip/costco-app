@@ -24,11 +24,23 @@ export interface NregPreview {
 export interface Tag { code: number | null; text: string; volume?: number }
 export interface NregResult {
   origin_no: string; name: string; sale: number; images: number; tags: number;
-  price_msg: string; warning: string; design_images?: number;
+  price_msg: string; warning: string; design_images?: number; coupang?: CoupangResult | null;
 }
 export interface Channel {
   key: string; name: string; short: string; icon: string; register: 'ready' | 'planned';
   needs: string[]; note: string; connected: boolean;
+}
+export interface CoupangPreset {
+  vendor_user_id: string; outbound_code: string; return_code: string; ship_days: number;
+  request_approval: boolean; return_charge: number;
+}
+export interface CoupangSetup {
+  connected: boolean; preset: CoupangPreset; errors: string[];
+  outbound: { code: string; name: string; address: string }[];
+  returns: { code: string; name: string; zip: string; address: string; detail: string; phone: string }[];
+}
+export interface CoupangResult {
+  ok: boolean; product_id?: string; category?: string; requested?: boolean; error?: string; warnings: string[];
 }
 export interface Delivery {
   ship_cost: number; fee_type: string; base_fee: number; repeat_quantity: number;
@@ -47,6 +59,8 @@ export interface Img { name: string; content_b64: string }
 const B = '/api/nreg';
 export const nreg = {
   status: () => call<NregStatus>('GET', `${B}/status`),
+  coupangSetup: () => call<CoupangSetup>('GET', `${B}/coupang/setup`),
+  coupangPreset: (value: Partial<CoupangPreset>) => call<{ preset: CoupangPreset }>('POST', `${B}/coupang/preset`, { value }),
   channels: () => call<{ channels: Channel[] }>('GET', `${B}/channels`),
   analyze: (prod: Img, price: Img, label?: Img | null) =>
     call<{ job: string }>('POST', `${B}/analyze`, { prod, price, label: label || null }),

@@ -719,3 +719,102 @@ def update_coupang_price(access_key: str, secret_key: str, vendor_id: str,
         return False, f"[{resp.status_code}] {_m or resp.text[:200]}"
     except Exception as e:
         return False, str(e)
+
+
+# ── 상품 등록 (마켓플레이스 상품 API) ─────────────────────────────────────
+#   상품등록 › 쿠팡(사진 등록에서 '쿠팡에도 등록')이 쓴다 — coupang_register_service.
+#   공식 문서(developers.coupangcorp.com)는 자동 접근이 막혀 있어 경로·필드는 공개 구현 2곳과
+#   대조해 맞췄다. 쿠팡 응답의 message를 그대로 돌려줘 틀린 필드는 화면에서 바로 보이게 한다.
+
+def _call(access_key, secret_key, method, path, query="", body=None, timeout=30):
+    """서명 호출 → (data, err). data는 응답 JSON의 'data'(없으면 응답 전체)."""
+    headers = _auth_header(access_key, secret_key, method, path, query)
+    url = BASE_URL + path + (("?" + query) if query else "")
+    try:
+        resp = requests.request(method, url, headers=headers, timeout=timeout,
+                                data=(json.dumps(body, ensure_ascii=False).encode("utf-8")
+                                      if body is not None else None))
+        try:
+            rb = resp.json()
+        except Exception:
+            rb = None
+        code = str((rb or {}).get("code", "")).upper() if isinstance(rb, dict) else ""
+        if resp.status_code == 200 and code in ("", "200", "SUCCESS"):
+            return (rb.get("data", rb) if isinstance(rb, dict) else rb), None
+        msg = (rb or {}).get("message") if isinstance(rb, dict) else None
+        return None, f"[{resp.status_code}{' ' + code if code else ''}] {msg or resp.text[:300]}"
+    except Exception as e:
+        return None, str(e)
+
+
+def predict_category(access_key, secret_key, product_name, brand=""):
+    """카테고리 추천(쿠팡 공식 자동분류) → (displayCategoryCode, 이름, err)."""
+    path = "/v2/providers/openapi/apis/api/v1/categorization/predict"
+    d, err = _call(access_key, secret_key, "POST", path,
+                   body={"productName": str(product_name)[:100], "brand": brand or ""})
+    if err:
+        return None, "", err
+    d = d or {}
+    if d.get("autoCategorizationPredictionResultType") != "SUCCESS" or not d.get("predictedCategoryId"):
+        return None, "", f"카테고리 추천 실패: {d.get('comment') or d.get('autoCategorizationPredictionResultType')}"
+    return int(d["predictedCategoryId"]), str(d.get("predictedCategoryName") or ""), None
+
+
+def category_meta(access_key, secret_key, category_code):
+    """카테고리 메타(고시정보·속성·인증) → (data, err). 경로가 두 가지로 알려져 있어 차례로 시도."""
+    c = str(category_code).strip()
+    last = None
+    for path in (f"/v2/providers/seller_api/apis/api/v1/marketplace/meta/category-related-metas/display-category-codes/{c}",
+                 f"/v2/providers/seller_api/apis/api/v1/marketplace/meta/categories/{c}/attributes"):
+        d, err = _call(access_key, secret_key, "GET", path)
+        if d and isinstance(d, dict) and (d.get("noticeCategories") or d.get("attributes")):
+            return d, None
+        last = err or "메타 응답이 비어 있음"
+    return None, last
+
+
+def outbound_places(access_key, secret_key):
+    """출고지 목록 → ([{code, name, address}], err)."""
+    path = "/v2/providers/marketplace_openapi/apis/api/v1/vendor/shipping-place/outbound"
+    d, err = _call(access_key, secret_key, "GET", path, "pageNum=1&pageSize=50")
+    if err:
+        return [], err
+    rows = (d.get("content") if isinstance(d, dict) else d) or []
+    out = []
+    for r in rows:
+        addr = (r.get("placeAddresses") or [{}])[0] if isinstance(r.get("placeAddresses"), list) else {}
+        out.append({"code": str(r.get("outboundShippingPlaceCode") or ""),
+                     "name": str(r.get("shippingPlaceName") or ""),
+                     "address": " ".join(x for x in [addr.get("returnAddress") or addr.get("address") or "",
+                                                       addr.get("returnAddressDetail") or addr.get("addressDetail") or ""] if x),
+                     "usable": r.get("usable", True)})
+    return [x for x in out if x["code"]], None
+
+
+def return_centers(access_key, secret_key, vendor_id):
+    """반품지 목록 → ([{code, name, zip, address, detail, phone}], err). 상품 등록 본문에 주소까지 같이 넣어야 한다."""
+    path = f"/v2/providers/openapi/apis/api/v4/vendors/{vendor_id}/returnShippingCenters"
+    d, err = _call(access_key, secret_key, "GET", path, "pageNum=1&pageSize=50")
+    if err:
+        return [], err
+    rows = (d.get("content") if isinstance(d, dict) else d) or []
+    out = []
+    for r in rows:
+        a = (r.get("placeAddresses") or [{}])[0] if isinstance(r.get("placeAddresses"), list) else {}
+        out.append({"code": str(r.get("returnCenterCode") or ""),
+                     "name": str(r.get("shippingPlaceName") or ""),
+                     "zip": str(a.get("returnZipCode") or ""),
+                     "address": str(a.get("returnAddress") or ""),
+                     "detail": str(a.get("returnAddressDetail") or ""),
+                     "phone": str(a.get("companyContactNumber") or ""),
+                     "usable": r.get("usable", True)})
+    return [x for x in out if x["code"]], None
+
+
+def create_product(access_key, secret_key, body):
+    """상품 생성 → (sellerProductId, err). body.requested=False면 임시저장(Wing에서 확인 후 승인요청)."""
+    path = "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products"
+    d, err = _call(access_key, secret_key, "POST", path, body=body, timeout=60)
+    if err:
+        return None, err
+    return str(d if not isinstance(d, dict) else (d.get("sellerProductId") or d)), None

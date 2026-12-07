@@ -17,11 +17,9 @@ CHANNELS = [
     {
         'key': 'coupang', 'name': '쿠팡 (Wing)', 'short': '쿠팡', 'icon': '🟠',
         'keys': ['coupang_access_key', 'coupang_secret_key', 'coupang_vendor_id'],
-        'register': 'planned',
-        'needs': ['쿠팡 Wing OPEN API 키(주문 수집에 쓰는 키와 같다)',
-                  '출고지·반품지 코드(Wing에 등록된 주소)',
-                  '카테고리별 상품고시정보·필수 옵션 정리'],
-        'note': '지금은 주문 수집·발송처리·가격 조회만 연결됨',
+        'register': 'ready',
+        'needs': [],
+        'note': "사진 등록에서 '🟠 쿠팡에도 등록'을 켜면 네이버와 함께 등록(기본 임시저장)",
     },
     {
         'key': 'st11', 'name': '11번가', 'short': '11번가', 'icon': '🔴',

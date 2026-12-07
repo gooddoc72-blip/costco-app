@@ -180,6 +180,7 @@ class RegReq(BaseModel):
     design_text: str = ""                         # 🎨 검색·화면낭독용 글(헤드카피·핵심 특징)
     design_log_id: Optional[int] = None           # 🎨 어느 기획안으로 만들었나(detail_design_log.id)
     design_tone: str = ""
+    coupang: Optional[dict] = None                # 🟠 쿠팡에도 등록 {enabled, sale_price}
 
 
 @router.post("/register")
@@ -282,6 +283,19 @@ def channels_status(user: dict = Depends(require_login)):
     import channels
     from db_products import get_all_settings
     return {'channels': channels.status(get_all_settings(user["username"]) or {})}
+
+
+@router.get("/coupang/setup")
+def coupang_setup(user: dict = Depends(require_login)):
+    """🟠 쿠팡에도 등록 — 연결 여부·저장된 설정·출고지/반품지 목록(쿠팡에서 조회)."""
+    import coupang_register_service as crs
+    return crs.setup(user["username"])
+
+
+@router.post("/coupang/preset")
+def coupang_preset(req: PresetReq, user: dict = Depends(require_login)):
+    import coupang_register_service as crs
+    return {'preset': crs.save_preset(user["username"], req.value)}
 
 
 @router.get("/job/{jid}")
