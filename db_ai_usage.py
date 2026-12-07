@@ -49,7 +49,15 @@ CACHE_WRITE_MULT = 1.25
 PRICES_KEY = 'ai_model_prices'      # 전역 설정(JSON). 관리자가 단가를 고친다.
 FX_KEY = 'ai_usd_krw'               # 전역 설정. USD→KRW 환율.
 MARGIN_KEY = 'ai_bill_margin_pct'   # 전역 설정. 청구 시 얹는 마진 %(기본 0=실비).
-LIMIT_KEY = 'ai_monthly_limit_krw'  # 사용자 설정. 월 한도(원). 0/빈값=무제한.
+LIMIT_KEY = 'ai_monthly_limit_krw'  # 사용자 설정. 월 한도(원). 0/빈값=무제한. — 상품등록 등 일반 AI
+DESIGN_LIMIT_KEY = 'ai_design_monthly_limit_krw'  # 사용자 설정. 🎨 상세페이지 제작 AI 월 한도(12/7)
+#   상세페이지 제작(feature 'detail*')은 한도를 따로 둔다 — 상품등록만 쓰는 사용자도 있고,
+#   기획안·연출사진·영상은 건당 비용이 커서 상품등록 한도를 다 먹으면 안 된다.
+GROUPS = ('general', 'design')
+
+
+def group_of(feature):
+    return 'design' if str(feature or '').startswith('detail') else 'general'
 
 DEFAULT_FX = 1400                   # 환율 미설정 시 임시값 — 관리자가 반드시 확인할 것
 
@@ -238,16 +246,18 @@ def log_usage(username, provider, model, *, feature='', in_tokens=0, out_tokens=
 
 # ── 한도 ──────────────────────────────────────────────────────────
 
-def month_cost(username, ym=''):
-    """그 달 누적 실비(원)."""
+def month_cost(username, ym='', group=None):
+    """그 달 누적 실비(원). group: None=전체, 'design'=상세페이지 제작, 'general'=그 밖."""
     if not str(username or '').strip():
         return 0
+    cond = {None: '', 'design': " AND feature LIKE 'detail%'",
+            'general': " AND COALESCE(feature,'') NOT LIKE 'detail%'"}[group]
     conn = get_auth_db()
     try:
         _ensure(conn)
         row = conn.execute(
             "SELECT COALESCE(SUM(cost_krw),0) FROM ai_usage_log "
-            " WHERE username=? AND ym=?", (str(username), ym or _ym())).fetchone()
+            " WHERE username=? AND ym=?" + cond, (str(username), ym or _ym())).fetchone()
         return int(row[0] or 0)
     except Exception:
         return 0
@@ -255,11 +265,11 @@ def month_cost(username, ym=''):
         conn.close()
 
 
-def get_limit(username):
-    """사용자 월 한도(원). 0이면 무제한."""
+def get_limit(username, group='general'):
+    """사용자 월 한도(원). 0이면 무제한. group='design'이면 상세페이지 제작 한도."""
     try:
         from db_products import get_setting
-        v = str(get_setting(username, LIMIT_KEY) or '').strip()
+        v = str(get_setting(username, DESIGN_LIMIT_KEY if group == 'design' else LIMIT_KEY) or '').strip()
     except Exception:
         v = ''
     if not v:
@@ -270,22 +280,22 @@ def get_limit(username):
         return 0
 
 
-def set_limit(username, krw):
+def set_limit(username, krw, group='general'):
     from db_products import set_setting
-    set_setting(username, LIMIT_KEY, str(max(0, int(krw or 0))))
+    set_setting(username, DESIGN_LIMIT_KEY if group == 'design' else LIMIT_KEY, str(max(0, int(krw or 0))))
 
 
-def ai_quota(username, ym=''):
-    """{limit, used, remaining, blocked} — 이번 달 기준."""
-    lim = get_limit(username)
-    used = month_cost(username, ym)
+def ai_quota(username, ym='', group='general'):
+    """{limit, used, remaining, blocked} — 이번 달 기준. 한도·사용액 모두 그 group 몫만."""
+    lim = get_limit(username, group)
+    used = month_cost(username, ym, group)
     if lim <= 0:
         return {'limit': 0, 'used': used, 'remaining': None, 'blocked': False}
     rem = max(0, lim - used)
     return {'limit': lim, 'used': used, 'remaining': rem, 'blocked': rem <= 0}
 
 
-def block_reason(username):
+def block_reason(username, feature=''):
     """한도 초과 시 사유 문자열, 통과면 None.
 
     사용자를 모르면(크론 초기화 전 등) 막지 않는다 — 기록이 목적이고,
@@ -294,9 +304,11 @@ def block_reason(username):
     un = str(username or '').strip()
     if not un:
         return None
-    q = ai_quota(un)
+    g = group_of(feature)
+    q = ai_quota(un, group=g)
     if q['blocked']:
-        return (f"AI 사용 한도 초과 — 이번 달 {q['used']:,}원 / 한도 {q['limit']:,}원. "
+        what = '상세페이지 제작 AI' if g == 'design' else 'AI'
+        return (f"{what} 사용 한도 초과 — 이번 달 {q['used']:,}원 / 한도 {q['limit']:,}원. "
                 "관리자에게 한도 상향을 요청하세요.")
     return None
 

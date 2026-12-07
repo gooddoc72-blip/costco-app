@@ -151,5 +151,5 @@ function RenewalPageInner() {
 
 // 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
 export default function RenewalPage() {
-  return <AiGate title="🔁 상세페이지 리뉴얼"><RenewalPageInner /></AiGate>;
+  return <AiGate title="🔁 상세페이지 리뉴얼" kind="design"><RenewalPageInner /></AiGate>;
 }

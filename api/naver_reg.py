@@ -23,26 +23,38 @@ from api.stock import require_login
 router = APIRouter(prefix="/api/nreg", tags=["naver-register"])
 
 
-def require_ai_design(user: dict = Depends(require_login)) -> dict:
-    """🎨 상세페이지 AI(사진 등록·기획안·디자인…)는 관리자 + 관리자가 오픈한 사용자만 (ai_access, 12/7)."""
-    import ai_access
-    if not ai_access.is_open(user["username"], bool(user.get("is_admin"))):
-        raise HTTPException(status_code=403,
-                            detail="상세페이지 AI는 관리자 승인 후 쓸 수 있습니다 — 더보기 › 🎨 상세페이지 AI에서 사용 요청하세요")
-    return user
+def _require(kind, msg):
+    def dep(user: dict = Depends(require_login)) -> dict:
+        import ai_access
+        if not ai_access.is_open(user["username"], bool(user.get("is_admin")), kind):
+            raise HTTPException(status_code=403, detail=msg)
+        return user
+    return dep
+
+
+# 📷 사진으로 상품등록 / 🎨 상세페이지 제작 — 권한을 따로 연다(12/7, ai_access).
+#   상품등록만 쓰고 상세페이지는 안 쓰는 사용자가 있다.
+require_photo_reg = _require('photo', "📷 사진으로 상품등록은 관리자 승인 후 쓸 수 있습니다 — 이 화면에서 사용 요청하세요")
+require_ai_design = _require('design', "🎨 상세페이지 제작은 관리자 승인 후 쓸 수 있습니다 — 더보기 › 🎨 상세페이지 제작에서 사용 요청하세요")
 
 
 @router.get("/access")
 def access(user: dict = Depends(require_login)):
-    """내 상세페이지 AI 권한 — {open, admin, requested_at}."""
+    """내 AI 권한 — {admin, photo: {open, requested_at}, design: {...}}."""
     import ai_access
     return ai_access.status(user["username"], bool(user.get("is_admin")))
 
 
+class AccessReq(BaseModel):
+    kind: str = "design"
+
+
 @router.post("/access/request")
-def access_request(user: dict = Depends(require_login)):
+def access_request(req: AccessReq, user: dict = Depends(require_login)):
     import ai_access
-    ai_access.request(user["username"])
+    if req.kind not in ai_access.KINDS:
+        raise HTTPException(status_code=400, detail="알 수 없는 권한")
+    ai_access.request(user["username"], req.kind)
     return ai_access.status(user["username"], bool(user.get("is_admin")))
 
 _JOBS = {}            # id → {user, kind, status: running|ok|fail, msg, result, at}
@@ -120,7 +132,7 @@ class AnalyzeReq(BaseModel):
 
 
 @router.post("/analyze")
-def analyze(req: AnalyzeReq, user: dict = Depends(require_ai_design)):
+def analyze(req: AnalyzeReq, user: dict = Depends(require_photo_reg)):
     """제품사진(대표 1장) + 가격사진 (+ 라벨) → 미리보기. 등록은 하지 않는다."""
     pb, pm = _bytes(req.prod)
     qb, qm = _bytes(req.price)
@@ -214,7 +226,7 @@ class RegReq(BaseModel):
 
 
 @router.post("/register")
-def register(req: RegReq, user: dict = Depends(require_ai_design)):
+def register(req: RegReq, user: dict = Depends(require_photo_reg)):
     u = user["username"]
     st = prs.status(u)
     if not st['has_key']:
@@ -245,7 +257,7 @@ class DescReq(BaseModel):
 
 
 @router.post("/desc")
-def desc(req: DescReq, user: dict = Depends(require_ai_design)):
+def desc(req: DescReq, user: dict = Depends(require_photo_reg)):
     """🤖 AI 상세설명 다시 쓰기 — 대표 사진 + 상품명."""
     b, mt = _bytes(req.image)
     u = user["username"]
@@ -264,7 +276,7 @@ class LabelReq(BaseModel):
 
 
 @router.post("/label")
-def label(req: LabelReq, user: dict = Depends(require_ai_design)):
+def label(req: LabelReq, user: dict = Depends(require_photo_reg)):
     """🍱 표시사항(라벨) 사진 → 한글표시사항 표."""
     b, mt = _bytes(req.image)
     u = user["username"]
@@ -294,7 +306,7 @@ class TagsReq(BaseModel):
 
 
 @router.post("/tags")
-def tags(req: TagsReq, user: dict = Depends(require_ai_design)):
+def tags(req: TagsReq, user: dict = Depends(require_photo_reg)):
     """🏷 AI 연관태그 다시 만들기 — 후보 → 네이버 태그사전 검증 → 제한태그 제거."""
     u = user["username"]
 

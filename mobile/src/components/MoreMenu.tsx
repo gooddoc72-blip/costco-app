@@ -46,7 +46,7 @@ const sections: Array<{
 export default function MoreMenu({ open, onClose }: Props) {
   const router = useRouter();
   const [out, setOut] = useState(false);
-  // 🎨 상세페이지 AI 메뉴는 관리자 + 관리자가 오픈한 사용자에게만(12/7). 닫혀 있으면 '사용 요청' 칸을 보인다.
+  // 🎨 상세페이지 제작 메뉴는 관리자 + '상세페이지 제작'을 연 사용자에게만(12/7, 사진 상품등록과 별개). 닫혀 있으면 '사용 요청' 칸을 보인다.
   const [ai, setAi] = useState<AiAccess | null>(null);
   useEffect(() => { if (open && !ai) aiAccess.get().then(setAi).catch(() => {}); }, [open, ai]);
   if (!open) return null;
@@ -66,12 +66,12 @@ export default function MoreMenu({ open, onClose }: Props) {
           <div className="font-semibold text-gray-900">더보기</div>
           <button onClick={onClose}><X size={20} className="text-gray-400" /></button>
         </div>
-        {ai && !ai.open && <details className="mb-4 text-sm"><summary className="cursor-pointer text-gray-600">🎨 상세페이지 AI (관리자 승인 필요) — 사용 요청</summary><div className="mt-2"><AiRequestBox a={ai} onChange={setAi} /></div></details>}
+        {ai && !ai.design.open && <details className="mb-4 text-sm"><summary className="cursor-pointer text-gray-600">🎨 상세페이지 제작 (관리자 승인 필요) — 사용 요청</summary><div className="mt-2"><AiRequestBox a={ai} kind="design" onChange={setAi} /></div></details>}
         {sections.map(sec => (
           <div key={sec.title} className="mb-4">
             <div className="text-[11px] font-semibold text-gray-500 mb-1">{sec.title}</div>
             <ul className="grid grid-cols-2 gap-2">
-              {sec.links.filter(l => !l.ai || ai?.open).map(l => (
+              {sec.links.filter(l => !l.ai || ai?.design.open).map(l => (
                 <li key={l.href}>
                   <Link href={l.href} onClick={onClose}
                     className="block border border-gray-200 rounded-lg p-3 hover:bg-gray-50">

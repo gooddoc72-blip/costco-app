@@ -265,11 +265,16 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     # 🎨 상세페이지 AI 사용 요청 — 비용을 받은 뒤 아래 사용자 칸에서 '상세페이지 AI 오픈'을 켠다(12/7)
     try:
         import ai_access as _aa
-        _aireq = [(u, _aa.status(u['username'])['requested_at']) for u in users if not u['is_admin']]
-        _aireq = [(u, t) for u, t in _aireq if t and not _aa.is_open(u['username'])]
+        _aireq = []
+        for u in users:
+            if u['is_admin']:
+                continue
+            for _k, _kv in _aa.KINDS.items():
+                _ks = _aa.kind_status(u['username'], kind=_k)
+                if _ks['requested_at'] and not _ks['open']:
+                    _aireq.append(f"{u['display_name']}({u['username']}) {_kv['label']} {_ks['requested_at']}")
         if _aireq:
-            st.warning("📩 **상세페이지 AI 사용 요청** — 비용을 받은 뒤 해당 사용자 칸에서 오픈하세요: "
-                       + ", ".join(f"{u['display_name']}({u['username']}) {t}" for u, t in _aireq))
+            st.warning("📩 **AI 기능 사용 요청** — 비용을 받은 뒤 해당 사용자 칸에서 오픈하세요: " + ", ".join(_aireq))
     except Exception:
         pass
     status_labels = {'active': '✅ 활성', 'pending': '⏳ 대기', 'rejected': '❌ 거절'}
@@ -382,10 +387,11 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 _aq = _ai_quota(u['username'])
                 _ac1, _ac2 = st.columns([1, 2])
                 _alim_new = _ac1.number_input(
-                    "AI 월 한도 (원, 0=무제한)", min_value=0, max_value=10_000_000,
+                    "AI 월 한도 — 상품등록 등 (원, 0=무제한)", min_value=0, max_value=10_000_000,
                     step=1000, value=int(_aq['limit'] or 0),
                     key=f"ailim_{u['username']}",
-                    help="이 사용자가 관리자 AI 키로 쓸 수 있는 월 실비 상한(원). "
+                    help="이 사용자가 관리자 AI 키로 쓸 수 있는 월 실비 상한(원) — 상품등록·영수증·가격표 등. "
+                         "상세페이지 제작 AI는 아래 별도 한도로 셉니다. "
                          "Claude·Gemini 합산이며 매달 1일 자동으로 새로 시작합니다. "
                          "넘으면 AI 기능만 막히고 나머지 기능은 그대로 씁니다.")
                 with _ac2:
@@ -402,6 +408,29 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                                if _alim_new else "✅ AI 월 한도 해제(무제한)")
                     st.rerun()
 
+                # ── 🎨 상세페이지 제작 AI 월 한도 — 상품등록 한도와 따로(12/7) ──
+                _dq = _ai_quota(u['username'], group='design')
+                _dc1, _dc2 = st.columns([1, 2])
+                _dlim_new = _dc1.number_input(
+                    "🎨 상세페이지 AI 월 한도 (원, 0=무제한)", min_value=0, max_value=10_000_000,
+                    step=1000, value=int(_dq['limit'] or 0),
+                    key=f"aidlim_{u['username']}",
+                    help="상세페이지 기획안·연출사진·영상·리뉴얼에 쓰는 AI 월 실비 상한(원). "
+                         "상품등록 AI 한도와 따로 셉니다. 넘으면 상세페이지 AI만 막힙니다.")
+                with _dc2:
+                    st.write("")
+                    if _dq['limit']:
+                        st.caption(f"이번 달 **{_dq['used']:,} / {_dq['limit']:,}**원 사용 "
+                                   f"(남은 {_dq['remaining']:,}원)"
+                                   + ("  ·  🚫 한도 소진" if _dq['blocked'] else ""))
+                    else:
+                        st.caption(f"이번 달 상세페이지 AI 실비 **{_dq['used']:,}원** · 한도 없음")
+                if int(_dlim_new) != int(_dq['limit'] or 0):
+                    _ai_setlim(u['username'], int(_dlim_new), 'design')
+                    st.success(f"✅ 상세페이지 AI 월 한도 {int(_dlim_new):,}원으로 저장"
+                               if _dlim_new else "✅ 상세페이지 AI 월 한도 해제(무제한)")
+                    st.rerun()
+
                 # ── 🛒 카페24 전용 메뉴(대행등록·코스트코 매칭·동기화) 오픈/숨김 ──
                 _cmo_cur = get_setting(u['username'], 'cafe24_menu_open') == '1'
                 _cmo_new = st.checkbox(
@@ -414,19 +443,23 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     st.success("✅ 카페24 메뉴 오픈됨" if _cmo_new else "🙈 카페24 메뉴 숨김 처리됨")
                     st.rerun()
 
-                # ── 🎨 상세페이지 AI(사진 등록·기획안·디자인·연출사진·영상·리뉴얼) 오픈/숨김 ──
-                #   관리자 공용 AI 키를 쓴다 — 사용 요청을 받고 비용을 확인한 뒤 연다(12/7).
+                # ── 📷 사진으로 상품등록 / 🎨 상세페이지 제작 — 따로 연다(관리자 공용 AI 키) ──
+                #   사용 요청을 받고 비용을 확인한 뒤 연다(12/7). 상품등록만 쓰는 사용자도 있다.
                 import ai_access as _aa2
-                _ads = _aa2.status(u['username'])
-                _ado_new = st.checkbox(
-                    "🎨 상세페이지 AI 오픈" + (f"  (📩 {_ads['requested_at']} 사용 요청)" if _ads['requested_at'] and not _ads['open'] else ""),
-                    value=_ads['open'], key=f"aidesign_{u['username']}",
-                    help="켜면 이 사용자에게 사진 등록 AI·상세페이지 기획안·디자인·연출사진·영상·리뉴얼·스튜디오·성과가 열립니다. "
-                         "AI 실비는 사용자별로 기록돼 포장 관리 › AI비로 청구됩니다. 끄면 즉시 막힙니다.")
-                if _ado_new != _ads['open']:
-                    _aa2.set_open(u['username'], _ado_new)
-                    st.success("✅ 상세페이지 AI 오픈됨" if _ado_new else "🙈 상세페이지 AI 닫힘")
-                    st.rerun()
+                _ai_help = {
+                    'photo': "켜면 PC 상품등록 › 네이버 '제품사진 + 가격사진으로 신상품 등록'과 모바일 📷 사진으로 네이버 등록이 열립니다.",
+                    'design': "켜면 상세페이지 기획안·디자인·연출사진·영상·리뉴얼·스튜디오·성과가 열립니다.",
+                }
+                for _k, _kv in _aa2.KINDS.items():
+                    _ads = _aa2.kind_status(u['username'], kind=_k)
+                    _ado_new = st.checkbox(
+                        f"{_kv['label']} 오픈" + (f"  (📩 {_ads['requested_at']} 사용 요청)" if _ads['requested_at'] and not _ads['open'] else ""),
+                        value=_ads['open'], key=f"ai_{_k}_{u['username']}",
+                        help=_ai_help[_k] + " AI 실비는 사용자별로 기록돼 포장 관리 › AI비로 청구됩니다. 끄면 즉시 막힙니다.")
+                    if _ado_new != _ads['open']:
+                        _aa2.set_open(u['username'], _ado_new, _k)
+                        st.success(f"✅ {_kv['label']} 오픈됨" if _ado_new else f"🙈 {_kv['label']} 닫힘")
+                        st.rerun()
 
                 # ── 🛍 코스트코 상품 네이버 자동 등록(Task 7) 사용 허용/해제 ──
                 #   기본 허용(값 없음). '0'이면 사용자가 켜 둬도 크론·테스트 실행이 막힌다.

@@ -73,5 +73,5 @@ function DetailPerfPageInner() {
 
 // 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
 export default function DetailPerfPage() {
-  return <AiGate title="📈 상세페이지 성과"><DetailPerfPageInner /></AiGate>;
+  return <AiGate title="📈 상세페이지 성과" kind="design"><DetailPerfPageInner /></AiGate>;
 }

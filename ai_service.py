@@ -35,11 +35,12 @@ def current_user():
     return getattr(_CUR, 'username', '') or ''
 
 
-def _usage_gate():
-    """월 한도 초과면 사유 문자열, 통과면 None. db 모듈이 없으면 통과."""
+def _usage_gate(feature=''):
+    """월 한도 초과면 사유 문자열, 통과면 None. db 모듈이 없으면 통과.
+    feature 'detail*'(상세페이지 제작)은 별도 한도로 본다(12/7)."""
     try:
         import db_ai_usage
-        return db_ai_usage.block_reason(current_user())
+        return db_ai_usage.block_reason(current_user(), feature)
     except Exception:
         return None
 
@@ -127,7 +128,7 @@ def claude_complete(api_key: str, system: str, user_msg: str,
     feature: 사용량 집계용 용도 표시('category'·'name'·'desc'·'brief' 등)."""
     if not api_key:
         return None, "Anthropic API 키 미설정 (설정 탭 > 🤖 AI 설정)"
-    _blocked = _usage_gate()
+    _blocked = _usage_gate(feature)
     if _blocked:
         return None, _blocked
     try:
@@ -217,7 +218,7 @@ def _gemini_post(api_key, model, body, timeout=60, feature=''):
         2.5-flash는 200이었다. 예전엔 404가 아니면 거기서 포기해서, 되는 모델이
         있는데도 '이미지 인식 실패'가 됐다 → 다음 후보 모델로 넘어간다.
     """
-    _blocked = _usage_gate()
+    _blocked = _usage_gate(feature)
     if _blocked:
         return None, _blocked
     _paused = gemini_pause_status(api_key)
@@ -524,7 +525,7 @@ def claude_vision(api_key, image_bytes, media_type, system, user_text,
     """
     if not api_key:
         return None, "Anthropic API 키 미설정"
-    _blocked = _usage_gate()
+    _blocked = _usage_gate(feature)
     if _blocked:
         return None, _blocked
     try:
@@ -554,7 +555,7 @@ def gemini_image(api_key, prompt, image_bytes=None, media_type='image/jpeg', *,
                  extra_images=None):
     """Gemini 이미지 생성(참고 사진 1장 + 지시문) → (bytes, mime, err).
     _gemini_post는 글자만 꺼내므로 따로 둔다. 사용량은 같은 장부(ai_usage_log)에 적는다."""
-    _blocked = _usage_gate()
+    _blocked = _usage_gate(feature)
     if _blocked:
         return None, None, _blocked
     parts = [{"text": str(prompt)}]
@@ -606,7 +607,7 @@ def gemini_video(api_key, prompt, image_bytes=None, media_type='image/jpeg', *, 
                  duration=8, aspect='16:9', resolution='720p', timeout=420, feature='detail_video'):
     """Gemini Omni Flash 영상(시작 사진 1장 + 지시문) → (mp4 bytes, err). 한 번 호출로 끝난다(폴링 없음).
     유료 등급 키에서만 된다. 소리는 기본으로 같이 만들어진다(끄는 옵션 없음 — 지시문으로만 조절)."""
-    _blocked = _usage_gate()
+    _blocked = _usage_gate(feature)
     if _blocked:
         return None, _blocked
     inp = []

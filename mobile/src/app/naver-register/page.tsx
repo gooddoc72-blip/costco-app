@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
-import AiGate from '@/components/detail/AiGate';
+import AiGate, { aiAccess, AiAccess, AiRequestBox } from '@/components/detail/AiGate';
 import { num } from '@/lib/fmt';
 import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { nreg, waitJob, NregStatus, NregPreview, NregResult, Img, Tag, NregPresets, Delivery, Benefits } from '@/lib/client/nreg';
@@ -181,6 +181,9 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
   setBusy: (b: boolean) => void; setMsg: (m: string) => void; setErr: (e: string) => void;
   onDone: (r: NregResult) => void;
 }) {
+  // 🎨 상세페이지 기획안은 '상세페이지 제작' 권한이 따로 있어야 보인다(12/7, 사진 상품등록과 별개)
+  const [ai, setAi] = useState<AiAccess | null>(null);
+  useEffect(() => { aiAccess.get().then(setAi).catch(() => {}); }, []);
   const [name, setName] = useState(pv.name);
   const [vol, setVol] = useState(pv.volume);
   const [cno, setCno] = useState(pv.costco_no);
@@ -434,11 +437,18 @@ function PreviewForm({ pv, prod, labelFile, busy, setBusy, setMsg, setErr, block
       </div>
 
       {/* 🎨 상세페이지 기획안 (선택) — 고친 결과를 상세설명에 넣는다 */}
-      <DesignPlan disabled={busy || !!sub}
-        input={{ photo: prod[0], name, volume: vol, brand, manufacturer: maker, cat_full: cat.full,
-          sale, delivery: dlv, rows, photos: prod }}
-        onUseText={t => setDesc(t)}
-        onDesign={d => { design.current = d; setDN(d ? d.count : 0); }} />
+      {ai?.design.open ? (
+        <DesignPlan disabled={busy || !!sub}
+          input={{ photo: prod[0], name, volume: vol, brand, manufacturer: maker, cat_full: cat.full,
+            sale, delivery: dlv, rows, photos: prod }}
+          onUseText={t => setDesc(t)}
+          onDesign={d => { design.current = d; setDN(d ? d.count : 0); }} />
+      ) : ai && (
+        <details className="text-sm border rounded-lg p-2">
+          <summary className="cursor-pointer text-gray-600 text-xs">🎨 상세페이지 제작 (선택 · 관리자 승인 필요) — 없어도 등록됩니다</summary>
+          <div className="mt-2"><AiRequestBox a={ai} kind="design" onChange={setAi} /></div>
+        </details>
+      )}
 
       {/* 🏷 연관태그 */}
       <div className="border rounded-lg p-2 space-y-1">
@@ -586,5 +596,5 @@ function BenefitBox({ ps, b, onChange }: { ps: NregPresets; b: Benefits; onChang
 
 // 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
 export default function NaverRegisterPage() {
-  return <AiGate title="📷 사진으로 네이버 등록"><NaverRegisterPageInner /></AiGate>;
+  return <AiGate title="📷 사진으로 네이버 등록" kind="photo"><NaverRegisterPageInner /></AiGate>;
 }

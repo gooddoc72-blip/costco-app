@@ -89,5 +89,5 @@ function StudioPageInner() {
 
 // 🎨 관리자 + 관리자가 오픈한 사용자만 (12/7)
 export default function StudioPage() {
-  return <AiGate title="🧪 상세페이지 스튜디오"><StudioPageInner /></AiGate>;
+  return <AiGate title="🧪 상세페이지 스튜디오" kind="design"><StudioPageInner /></AiGate>;
 }
