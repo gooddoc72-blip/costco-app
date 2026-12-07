@@ -38,6 +38,9 @@ export default function ScanPage() {
   const [mode, setMode] = useState<Mode>('price');
   const [cur, setCur] = useState<Cur | null>(null);
   const [log, setLog] = useState<Log[]>([]);
+  // 📸 사진 여러 장 — 읽은 순서대로 하나씩 보여 준다
+  const [queue, setQueue] = useState<{ name: string; code: string }[]>([]);
+  const [qi, setQi] = useState(0);
 
   useEffect(() => {
     call<{ username: string; is_admin: boolean }>('GET', '/api/stock/me').then(setMe).catch(() => {});
@@ -74,6 +77,19 @@ export default function ScanPage() {
     if (c) onCode(c);
   }, [onCode]);
 
+  const showQ = (i: number, q = queue) => {
+    setQi(i);
+    const c = q[i]?.code;
+    if (!c) { setCur(null); return; }
+    hold.current = false; shown.current = '';
+    onCode(c);
+  };
+  const onCodes = (r: { name: string; code: string }[]) => {
+    setQueue(r);
+    const first = r.findIndex(x => x.code);
+    showQ(first < 0 ? 0 : first, r);
+  };
+
   const next = () => {
     shown.current = '';
     try { sessionStorage.removeItem('scan_last'); } catch { /* 없음 */ }
@@ -102,8 +118,34 @@ export default function ScanPage() {
               const r = await scan.photoCode(f.name, await shrinkJpegB64(f));
               shown.current = '';   // 같은 상품을 다시 찍은 경우에도 새로 보여 준다
               return r.code;
-            }} />
+            }}
+            onCodes={onCodes} />
         </div>
+
+        {queue.length > 1 && (
+          <div className="bg-white rounded-xl border border-blue-100 p-2 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium">📚 사진 {queue.length}장 · {qi + 1}번째</span>
+              <span className="flex gap-1">
+                <button onClick={() => showQ(Math.max(0, qi - 1))} disabled={qi === 0 || cur?.state === 'loading'}
+                  className="border rounded px-2 py-1 disabled:opacity-30">◀ 이전</button>
+                <button onClick={() => showQ(Math.min(queue.length - 1, qi + 1))} disabled={qi >= queue.length - 1 || cur?.state === 'loading'}
+                  className="bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-30">다음 ▶</button>
+                <button onClick={() => { setQueue([]); setQi(0); }} className="border rounded px-2 py-1 text-gray-500">닫기</button>
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {queue.map((x, i) => (
+                <button key={i} onClick={() => showQ(i)}
+                  className={clsx('text-[11px] rounded-full px-2 py-0.5 border',
+                    i === qi ? 'bg-gray-900 text-white border-gray-900' : x.code ? 'bg-white' : 'bg-red-50 text-red-700 border-red-200')}>
+                  {i + 1}. {x.code || '못 읽음'}
+                </button>
+              ))}
+            </div>
+            {!queue[qi]?.code && <div className="text-[11px] text-red-700">{qi + 1}번 사진({queue[qi]?.name})은 바코드를 못 읽었습니다 — 번호를 위 칸에 직접 넣거나 다시 찍어 주세요.</div>}
+          </div>
+        )}
 
         {cur?.state === 'loading' && <div className="text-sm text-gray-400 px-1">⏳ {cur.code} 찾는 중…</div>}
         {cur?.state === 'error' && <div className="bg-red-50 text-red-700 p-3 rounded-lg text-sm">❌ {cur.code} — {cur.error}</div>}

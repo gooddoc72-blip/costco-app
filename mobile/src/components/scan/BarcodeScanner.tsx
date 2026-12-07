@@ -7,8 +7,8 @@
  *   처음엔 zxing만 썼는데 화면에 띄운 가격표·작은 바코드를 못 읽었다(11/12).
  * - 카메라: 1920×1080을 요청하고, 기기가 지원하면 확대(줌) 버튼을 보여 준다
  *   — 작은 바코드는 가까이 대면 초점이 안 맞으므로 조금 떨어져서 확대해야 읽힌다.
- * - 📸 사진으로 읽기: 실시간 인식이 안 될 때 고해상도 사진 한 장으로 다시 읽는다
- *   (90° 돌려서도 한 번 더 본다).
+ * - 📸 사진으로 읽기: 실시간 인식이 안 될 때 고해상도 사진으로 다시 읽는다
+ *   (90° 돌려서도 한 번 더 본다). 여러 장을 고르면 차례로 읽어 onCodes로 한꺼번에 넘긴다(12/7).
  * - 입력칸: 번호를 손으로 넣을 때, 그리고 USB·블루투스 스캐너(키보드처럼 숫자+Enter).
  * 같은 바코드가 계속 비치면 2.5초에 한 번만 알린다.
  */
@@ -24,6 +24,8 @@ interface Props {
   onStart?: () => void;
   /** 사진 바코드 판독이 모두 실패했을 때 AI로 숫자를 읽는다 → 코드(없으면 '') */
   onPhotoAi?: (f: File) => Promise<string>;
+  /** 사진 여러 장 — 장마다 읽은 결과(못 읽으면 code '') */
+  onCodes?: (r: { name: string; code: string }[]) => void;
 }
 
 const NATIVE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93',
@@ -56,7 +58,7 @@ async function zxingReader() {
 /** 바코드 값 → 숫자만. 숫자가 없으면(QR 글자 등) 원문을 그대로. */
 const clean = (raw: string) => (raw.replace(/\D/g, '') || raw.trim());
 
-export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, onPhotoAi }: Props) {
+export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, onPhotoAi, onCodes }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const zx = useRef<{ stop: () => void } | null>(null);
@@ -162,10 +164,8 @@ export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, on
     } catch { /* 확대 못 하는 기기 */ }
   };
 
-  /** 사진 한 장으로 읽기 — 내장 인식기 → zxing(원본·90° 회전) 순서 */
-  const readPhoto = async (f: File | undefined) => {
-    if (!f) return;
-    setErr(''); setReading(true);
+  /** 사진 한 장 → 코드('' = 못 읽음). 내장 인식기 → zxing(원본·90° 회전) → AI 순서 */
+  const decodeFile = async (f: File, quietAi = false): Promise<string> => {
     const url = URL.createObjectURL(f);
     try {
       const img = await new Promise<HTMLImageElement>((res, rej) => {
@@ -175,7 +175,7 @@ export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, on
       if (det) {
         try {
           const r = await det.detect(img);
-          if (r && r.length) { emit(String(r[0].rawValue || '')); return; }
+          if (r && r.length && clean(String(r[0].rawValue || ''))) return clean(String(r[0].rawValue || ''));
         } catch { /* zxing으로 */ }
       }
       // zxing — 여러 크기 × (전체·가운데 확대) × (0°·90°). 아이폰 원본(4000px+)을 한 크기로만
@@ -197,21 +197,45 @@ export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, on
           const g = c.getContext('2d')!;
           if (rot) { g.translate(h, 0); g.rotate(Math.PI / 2); }
           g.drawImage(img, sx, sy, cw, ch, 0, 0, w, h);
-          try { const r = reader.decodeFromCanvas(c); emit(r.getText()); return; } catch { /* 다음 */ }
+          try { const r = reader.decodeFromCanvas(c); const v = clean(r.getText()); if (v) return v; } catch { /* 다음 */ }
         }
       }
       // 마지막: AI가 가격표에서 상품번호·바코드 숫자를 글자로 읽는다(가격표 사진일 때)
       if (onPhotoAi) {
-        setErr('⏳ 바코드 무늬로는 못 읽어 AI로 숫자를 읽는 중…');
+        if (!quietAi) setErr('⏳ 바코드 무늬로는 못 읽어 AI로 숫자를 읽는 중…');
         const code = await onPhotoAi(f).catch(() => '');
-        setErr('');
-        if (code) { emit(code); return; }
+        if (!quietAi) setErr('');
+        if (code) return clean(code);
       }
-      setErr('사진에서 바코드를 못 읽었습니다 — 바코드만 크게, 흔들림 없이 다시 찍거나 번호를 직접 넣어 주세요.');
+      return '';
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  /** 사진 한 장 또는 여러 장 */
+  const readPhotos = async (files: File[]) => {
+    if (!files.length) return;
+    setErr(''); setReading(true);
+    try {
+      if (files.length === 1 || !onCodes) {
+        const code = await decodeFile(files[0]);
+        if (code) emit(code);
+        else setErr('사진에서 바코드를 못 읽었습니다 — 바코드만 크게, 흔들림 없이 다시 찍거나 번호를 직접 넣어 주세요.');
+        return;
+      }
+      const out: { name: string; code: string }[] = [];
+      for (let i = 0; i < files.length; i++) {
+        setErr(`⏳ 사진 ${i + 1}/${files.length} 읽는 중…`);
+        out.push({ name: files[i].name, code: await decodeFile(files[i], true).catch(() => '') });
+      }
+      const bad = out.filter(x => !x.code).length;
+      setErr(bad ? `${files.length}장 중 ${bad}장은 바코드를 못 읽었습니다 — 아래 목록에서 확인하세요.` : '');
+      onCodes(out);
     } catch (e: any) {
       setErr(e.message || String(e));
     } finally {
-      URL.revokeObjectURL(url); setReading(false);
+      setReading(false);
     }
   };
 
@@ -261,9 +285,10 @@ export default function BarcodeScanner({ onCode, paused, stopSignal, onStart, on
         )}
         <label className={`border border-gray-300 text-sm font-medium rounded-lg py-3 text-center cursor-pointer ${reading ? 'opacity-50 pointer-events-none' : ''}`}>
           {reading ? '⏳ 읽는 중…' : '📸 사진으로 읽기'}
-          <input type="file" accept="image/*" capture="environment" className="hidden"
+          {/* capture를 빼야 갤러리에서 여러 장을 고를 수 있다(찍기도 고를 수 있음) */}
+          <input type="file" accept="image/*" multiple={!!onCodes} capture={onCodes ? undefined : 'environment'} className="hidden"
             onClick={() => stop()}
-            onChange={e => { readPhoto(e.target.files?.[0]); e.target.value = ''; }} />
+            onChange={e => { const fs = Array.from(e.target.files || []).slice(0, 30); e.target.value = ''; readPhotos(fs); }} />
         </label>
       </div>
       {err && <div className="bg-amber-50 text-amber-800 p-2 rounded text-xs">⚠️ {err}</div>}
