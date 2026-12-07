@@ -29,6 +29,8 @@ class ReadReq(BaseModel):
 
 @router.post("/read")
 def read(req: ReadReq, user: dict = Depends(require_login)):
+    import ai_service
+    ai_service.set_current_user(user["username"])      # AI 사용량 귀속(청구·한도)
     return pts.read(req.content_b64, req.name)
 
 

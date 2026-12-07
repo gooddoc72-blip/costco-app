@@ -28,6 +28,8 @@ class PhotoReq(BaseModel):
 def photo_code(req: PhotoReq, user: dict = Depends(require_login)):
     """바코드 무늬로 못 읽은 사진 — AI 가격표 판독으로 상품번호·바코드 숫자만 읽는다(저장 안 함)."""
     import price_tag_service as pts
+    import ai_service
+    ai_service.set_current_user(user["username"])      # AI 사용량 귀속(청구·한도)
     r = pts.read(req.content_b64, req.name)
     if not r.get('ok'):
         raise HTTPException(status_code=422, detail=r.get('error') or '사진에서 번호를 못 읽었습니다')

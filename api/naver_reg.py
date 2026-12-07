@@ -66,6 +66,13 @@ def _start(user, kind, fn):
             _JOBS[jid]['msg'] = str(m)
 
     def run():
+        # AI 사용량을 이 사용자 몫으로 — 새 스레드라 로그인 사용자가 비어 '(미귀속)'으로 빠지고
+        # 청구(포장 관리 › AI비)에서 누락됐었다(12/7). 월 한도 검사도 이 값으로 한다.
+        try:
+            import ai_service
+            ai_service.set_current_user(u)
+        except Exception:
+            pass
         try:
             r = fn(log)
             with _LOCK:
