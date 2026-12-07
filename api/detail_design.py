@@ -105,6 +105,43 @@ def scene(req: SceneReq, user: dict = Depends(require_login)):
     return _start(user, 'scene', fn)
 
 
+class VideoReq(BaseModel):
+    image: dict                        # 시작 사진(대표 사진 또는 연출사진)
+    name: str
+    scene: str = ""
+    tone: str = ""
+    duration: int = 8                  # 3~15초
+    aspect: str = "16:9"               # 16:9 | 9:16
+    sound: str = "music"               # music | ambient | none
+
+
+@router.post("/video")
+def video(req: VideoReq, user: dict = Depends(require_login)):
+    """🎬 AI 영상 (Gemini Omni Flash, 720p 약 $0.07/초) — 백그라운드 작업. 결과는 서버에 하루 보관."""
+    from api.naver_reg import _start, _bytes, Img
+    b, mt = _bytes(Img(**req.image))
+    u = user["username"]
+
+    def fn(log):
+        import ai_service
+        ai_service.set_current_user(u)
+        try:
+            return dd.make_video(u, b, mt, req.name, req.scene, req.tone, req.duration, req.aspect,
+                                 req.sound, log=log)
+        except ValueError as e:
+            raise RuntimeError(str(e))
+    return _start(user, 'video', fn)
+
+
+@router.get("/video/{vid}")
+def video_file(vid: str, user: dict = Depends(require_login)):
+    from fastapi.responses import FileResponse
+    p = dd.video_path(user["username"], vid)
+    if not p:
+        raise HTTPException(status_code=404, detail='영상을 찾지 못했습니다 (서버에는 하루만 보관합니다)')
+    return FileResponse(p, media_type='video/mp4', filename=f'{vid}.mp4')
+
+
 class VisualReq(BaseModel):
     name: str
     type: str = ""

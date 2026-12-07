@@ -520,6 +520,81 @@ def read_package(username, images, log=None):
     return {'facts': out[:30], 'errors': errs}
 
 
+# ── 🎬 AI 영상 (Gemini Omni Flash) ────────────────────────────────
+VIDEO_DIR_NAME = 'detail_videos'
+VIDEO_KEEP_SEC = 24 * 3600          # 서버에는 하루만 둔다(디스크) — 받아 두세요
+
+
+def _vprefix(username):
+    import hashlib
+    return 'v' + hashlib.sha1(str(username).encode('utf-8')).hexdigest()[:12]
+
+
+def _video_dir():
+    import os
+    from db_core import DATA_DIR
+    d = os.path.join(DATA_DIR, VIDEO_DIR_NAME)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def video_prompt(name, scene, tone='', sound='music'):
+    snd = {'music': '잔잔한 배경음악을 넣는다.', 'ambient': '음악 없이 장면에 어울리는 조용한 주변 소리만.',
+           'none': '음악·말소리 없이 아주 조용하게.'}.get(sound, '')
+    return '\n'.join(x for x in [
+        '쇼핑몰 상세페이지용 짧은 제품 영상. 첨부 사진 속 상품이 주인공이다.',
+        '상품의 모양·색·포장 디자인·글자를 첨부 사진과 똑같이 유지한다. 포장 글자를 새로 지어내거나 바꾸지 않는다.',
+        '화면에 자막·문구·로고를 새로 넣지 않는다. 사람은 얼굴 없이 손만. 과장된 효능 연출을 하지 않는다.',
+        '카메라는 천천히 부드럽게 움직인다(살짝 다가가기·돌기). 밝고 깨끗한 실사 광고 느낌.',
+        f"상품: {_clip(name, 80)}",
+        f"장면: {_clip(scene, 300) or '깔끔한 테이블 위 상품을 천천히 돌아보는 장면'}",
+        f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
+        snd,
+    ] if x)
+
+
+def make_video(username, img, mt, name, scene, tone='', duration=8, aspect='16:9', sound='music', log=None):
+    """제품 사진 → AI 영상(mp4)을 서버에 하루 보관. 반환 {id, seconds, size_kb}. 실패면 ValueError."""
+    import os
+    import time
+    import ai_service
+    from photo_register_service import _keys
+    log = log or (lambda m: None)
+    _s0, _ak, gk = _keys(username)
+    if not gk:
+        raise ValueError('Gemini 키가 없습니다 — 영상은 Gemini로만 만듭니다(관리자 공용 키 확인)')
+    duration = max(3, min(15, int(duration or 8)))
+    aspect = aspect if aspect in ('16:9', '9:16') else '16:9'
+    d = _video_dir()
+    for f in os.listdir(d):                  # 하루 지난 영상 정리
+        p = os.path.join(d, f)
+        try:
+            if time.time() - os.path.getmtime(p) > VIDEO_KEEP_SEC:
+                os.remove(p)
+        except Exception:
+            pass
+    log(f'영상 만드는 중… (AI, {duration}초 영상 — 1~3분 걸릴 수 있음)')
+    data, err = ai_service.gemini_video(gk, video_prompt(name, scene, tone, sound), img, mt,
+                                        duration=duration, aspect=aspect)
+    if not data:
+        raise ValueError(f'영상 생성 실패: {err}')
+    vid = f"{_vprefix(username)}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+    with open(os.path.join(d, vid + '.mp4'), 'wb') as w:
+        w.write(data)
+    return {'id': vid, 'seconds': duration, 'size_kb': len(data) // 1024, 'aspect': aspect,
+            'model': ai_service.GEMINI_VIDEO_MODEL}
+
+
+def video_path(username, vid):
+    """본인 영상만 — 경로 조작 막기."""
+    import os
+    safe = re.sub(r'[^0-9A-Za-z_-]', '', str(vid or ''))
+    if not safe or safe != vid or not safe.startswith(_vprefix(username) + '_'):
+        return None
+    p = os.path.join(_video_dir(), safe + '.mp4')
+    return p if os.path.isfile(p) else None
+
+
 def make_scene(username, img, mt, name, visual, tone='', log=None, context='', ref=None):
     """제품 사진 → AI 연출사진(JPEG). 반환 {jpeg: data URL, w, h, model}. 실패면 ValueError."""
     import ai_service

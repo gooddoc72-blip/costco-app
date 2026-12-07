@@ -50,6 +50,17 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
   return res.json();
 }
 
+/** 파일을 Blob으로(영상 미리보기 등) — call과 같은 로그인. */
+export async function getBlob(path: string): Promise<Blob> {
+  const t = token();
+  const res = await fetch(path, { credentials: 'include', cache: 'no-store', headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, (e && (e.detail || e.error)) || `${res.status} ${res.statusText}`);
+  }
+  return res.blob();
+}
+
 /** 파일 받기(엑셀 등) — call과 같은 로그인으로 받아 브라우저 다운로드로 넘긴다. */
 export async function download(path: string, fallbackName: string): Promise<void> {
   const t = token();

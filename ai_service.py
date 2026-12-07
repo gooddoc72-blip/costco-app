@@ -597,6 +597,54 @@ def gemini_image(api_key, prompt, image_bytes=None, media_type='image/jpeg', *,
     return None, None, last
 
 
+GEMINI_VIDEO_MODEL = "gemini-omni-1.2-flash"      # Veo 3.1 Preview는 2026-10-22 종료 → 후속 Omni Flash
+GEMINI_VIDEO_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+VIDEO_TOKENS_PER_SEC = 5792                         # 요금표: 720p 영상 1초 = 출력 5,792토큰(약 $0.07)
+
+
+def gemini_video(api_key, prompt, image_bytes=None, media_type='image/jpeg', *, model=GEMINI_VIDEO_MODEL,
+                 duration=8, aspect='16:9', resolution='720p', timeout=420, feature='detail_video'):
+    """Gemini Omni Flash 영상(시작 사진 1장 + 지시문) → (mp4 bytes, err). 한 번 호출로 끝난다(폴링 없음).
+    유료 등급 키에서만 된다. 소리는 기본으로 같이 만들어진다(끄는 옵션 없음 — 지시문으로만 조절)."""
+    _blocked = _usage_gate()
+    if _blocked:
+        return None, _blocked
+    inp = []
+    if image_bytes:
+        inp.append({"type": "image", "data": base64.b64encode(image_bytes).decode(),
+                    "mime_type": media_type or 'image/jpeg'})
+    inp.append({"type": "text", "text": str(prompt)})
+    body = {"model": model, "input": inp, "store": False, "background": False, "stream": False,
+            "response_format": {"type": "video", "aspect_ratio": aspect, "resolution": resolution,
+                                "duration": f"{int(duration)}s"}}
+    try:
+        r = requests.post(GEMINI_VIDEO_URL, headers={"x-goog-api-key": str(api_key).strip(),
+                                                     "content-type": "application/json"},
+                          json=body, timeout=timeout)
+    except Exception as e:
+        return None, f"Gemini 영상 응답 없음({type(e).__name__})"
+    if r.status_code != 200:
+        try:
+            msg = (r.json().get('error') or {}).get('message', '')[:300]
+        except Exception:
+            msg = r.text[:300]
+        return None, f"[{r.status_code}] {msg}"
+    data = r.json()
+    vid = None
+    for st in data.get("steps") or []:
+        for c in (st.get("content") or []) if isinstance(st, dict) else []:
+            if isinstance(c, dict) and c.get("type") == "video" and c.get("data"):
+                vid = base64.b64decode(c["data"])
+    if not vid:
+        return None, f"영상이 오지 않았습니다 (상태: {data.get('status') or '알 수 없음'})"
+    u = data.get("usage") or data.get("usageMetadata") or {}
+    _track('gemini', model, feature,
+           in_tokens=int(u.get("input_tokens") or u.get("total_input_tokens") or u.get("promptTokenCount") or 0),
+           out_tokens=int(u.get("output_tokens") or u.get("total_output_tokens") or 0)
+           or VIDEO_TOKENS_PER_SEC * int(duration))
+    return vid, None
+
+
 def gemini_vision(api_key, image_bytes, media_type, system, user_text,
                   max_tokens=600, model=GEMINI_MODEL, max_edge=1092, thinking=False,
                   feature=''):

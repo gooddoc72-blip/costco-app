@@ -3,7 +3,7 @@
  * 사실표·프롬프트 조립·AI 호출·검사(금지어·사실표에 없는 숫자)는 전부 파이썬(detail_design)이 한다.
  * 작업 결과는 사진 등록과 같은 작업표(/api/nreg/job/{id})로 기다린다.
  */
-import { call } from './billing';
+import { call, getBlob } from './billing';
 import { Img, Delivery } from './nreg';
 
 export interface Fact { id: string; k: string; v: string; src: string }
@@ -85,6 +85,10 @@ export const ddesign = {
   /** 🪄 연출사진 1장(약 55원) — 작업 id */
   scene: (image: Img, name: string, visual: string, tone: string, context = '', ref: Img | null = null) =>
     call<{ job: string }>('POST', `${B}/scene`, { image, name, visual, tone, context, ref }),
+  /** 🎬 AI 영상 — 작업 id. 결과 {id, seconds, size_kb} */
+  video: (b: { image: Img; name: string; scene: string; tone: string; duration: number; aspect: string; sound: string }) =>
+    call<{ job: string }>('POST', `${B}/video`, b),
+  videoBlob: (id: string) => getBlob(`${B}/video/${encodeURIComponent(id)}`),
   /** ✨ 섹션 본문 → '사진 연출 지시' 예시 문장 */
   visual: (b: { name: string; type: string; title: string; body: string; tone: string; ref: boolean }) =>
     call<{ visual: string }>('POST', `${B}/visual`, b),

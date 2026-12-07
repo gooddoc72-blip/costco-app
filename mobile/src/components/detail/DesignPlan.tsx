@@ -14,6 +14,7 @@ import { shrinkJpegB64 } from '@/lib/client/ptag';
 import { waitJob, Delivery } from '@/lib/client/nreg';
 import { ddesign, Plan, Section, Check, Fact, PlanResult, DesignMeta, Meeting } from '@/lib/client/ddesign';
 import { renderDesign, designText, filePic, THEMES, Rendered } from '@/lib/client/detailRender';
+import VideoPanel from './VideoPanel';
 
 export interface DesignInput {
   photo: File | undefined; name: string; volume: string; brand: string; manufacturer: string;
@@ -467,6 +468,8 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
                 </>
               )}
             </div>
+
+            <VideoPanel photo={input.photo} name={input.name} plan={plan} disabled={disabled} />
 
             {!designOnly && <button onClick={useText} className="w-full border border-violet-400 text-violet-800 rounded-lg py-2 text-sm">
               📝 이 기획안으로 상세설명 채우기 <span className="text-[11px]">(디자인 없이 글만)</span>
