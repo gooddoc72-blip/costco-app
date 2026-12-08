@@ -113,6 +113,7 @@ class VideoReq(BaseModel):
     duration: int = 8                  # 3~15초
     aspect: str = "16:9"               # 16:9 | 9:16
     sound: str = "music"               # music | ambient | none
+    kind: str = ""                     # '' 일반 | cook 🍳 조리 과정(장면에 단계를 순서대로)
 
 
 @router.post("/video")
@@ -127,7 +128,7 @@ def video(req: VideoReq, user: dict = Depends(require_login)):
         ai_service.set_current_user(u)
         try:
             return dd.make_video(u, b, mt, req.name, req.scene, req.tone, req.duration, req.aspect,
-                                 req.sound, log=log)
+                                 req.sound, log=log, kind=req.kind)
         except ValueError as e:
             raise RuntimeError(str(e))
     return _start(user, 'video', fn)
@@ -275,13 +276,14 @@ def upload(req: UploadReq, user: dict = Depends(require_login)):
     import photo_register_service as prs
     from api.naver_reg import _bytes, Img
     b, _mt = _bytes(Img(**req.image))
-    if len(b) > 3_000_000:
-        raise HTTPException(status_code=400, detail='디자인 이미지가 너무 큽니다 (3MB 초과)')
+    is_gif = b[:4] == b'GIF8'               # 🎞 영상에서 자른 움직이는 GIF — 재인코딩 없이 그대로
+    if len(b) > (6_000_000 if is_gif else 3_000_000):
+        raise HTTPException(status_code=400, detail='디자인 이미지가 너무 큽니다 (GIF 6MB · 그림 3MB 초과)')
     s, _ak, _gk = prs._keys(user["username"])
     api_id, api_secret = s.get('api_client_id', ''), s.get('api_client_secret', '')
     if not (api_id and api_secret):
         raise HTTPException(status_code=400, detail='네이버 커머스 API 키가 없습니다 (설정에서 먼저 넣어 주세요)')
-    fd, tp = tempfile.mkstemp(suffix='.jpg')
+    fd, tp = tempfile.mkstemp(suffix='.gif' if is_gif else '.jpg')
     os.close(fd)
     try:
         with open(tp, 'wb') as w:

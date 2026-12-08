@@ -14,7 +14,10 @@ export interface Section {
   ref?: number;            // 연출사진 참고 사진(제품 사진 번호, 예: 포장 사용법 면) — 화면에만
   refData?: string;        // 📷 이 섹션에 따로 붙인 사진(data URL) — 글 읽기·연출 참고용, 화면에만
   sheet?: StepSheet;       // 🍳 단계 전체를 칸으로 나눈 AI 사진 1장 — 글은 그릴 때 얹는다. 화면에만
+  clip?: Clip;             // 🎞 AI 영상에서 자른 움직이는 GIF — 이 섹션 바로 뒤에 한 장으로 넣는다. 화면에만
 }
+/** 🎞 움직이는 GIF(data URL) */
+export interface Clip { img: string; w: number; h: number; kb: number }
 /** 🍳 단계 사진 한 장 — cols×rows 칸, 앞에서부터 n칸이 단계(남는 칸은 완성 장면) */
 export interface StepSheet { img: string; cols: number; rows: number; n: number }
 export interface Plan {
@@ -67,11 +70,11 @@ export interface PlanReq {
 
 const B = '/api/nreg/design';
 /** 연출사진(수 MB)은 검사·글 만들기에 필요 없다 — 보낼 때 뺀다 */
-const lean = (p: Plan): Plan => ({ ...p, sections: p.sections.map(({ image: _i, ref: _r, refData: _d, sheet: _st, ...s }) => s) });
+const lean = (p: Plan): Plan => ({ ...p, sections: p.sections.map(({ image: _i, ref: _r, refData: _d, sheet: _st, clip: _cl, ...s }) => s) });
 export const ddesign = {
   /** 🖼 디자인 이미지 1장(860px JPEG) → 네이버 이미지 주소. 등록 직전에 한 장씩. */
-  upload: (jpeg_b64: string, i: number) =>
-    call<{ url: string }>('POST', `${B}/upload`, { image: { name: `design${i}.jpg`, content_b64: jpeg_b64 } }),
+  upload: (jpeg_b64: string, i: number, ext = 'jpg') =>
+    call<{ url: string }>('POST', `${B}/upload`, { image: { name: `design${i}.${ext}`, content_b64: jpeg_b64 } }),
   renewalLoad: (no: string) => call<RenewalProduct>('GET', `${B}/renewal/load/${encodeURIComponent(no)}`),
   renewalImg: (u: string) => call<{ data: string }>('GET', `${B}/renewal/img?u=${encodeURIComponent(u)}`),
   renewalApply: (b: { origin_no: string; design_imgs: string[]; design_text: string; keep_old: boolean; log_id: number | null; tone: string }) =>
@@ -90,7 +93,7 @@ export const ddesign = {
   scene: (image: Img, name: string, visual: string, tone: string, context = '', ref: Img | null = null) =>
     call<{ job: string }>('POST', `${B}/scene`, { image, name, visual, tone, context, ref }),
   /** 🎬 AI 영상 — 작업 id. 결과 {id, seconds, size_kb} */
-  video: (b: { image: Img; name: string; scene: string; tone: string; duration: number; aspect: string; sound: string }) =>
+  video: (b: { image: Img; name: string; scene: string; tone: string; duration: number; aspect: string; sound: string; kind?: string }) =>
     call<{ job: string }>('POST', `${B}/video`, b),
   videoBlob: (id: string) => getBlob(`${B}/video/${encodeURIComponent(id)}`),
   /** ✨ 섹션 본문 → '사진 연출 지시' 예시 문장 */

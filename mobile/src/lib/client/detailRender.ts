@@ -608,6 +608,8 @@ export async function renderDesign(plan: Plan, pics: Pic[], opt: { tone?: string
       while (jpeg.length > 700_000 && q > 0.6) { q -= 0.08; jpeg = piece.toDataURL('image/jpeg', q); }   // 장당 약 0.5MB 이하
       out.push({ type: s.type, title: s.title, jpeg, w: W, h: ph });
     }
+    // 🎞 움직이는 GIF는 캔버스에 그리면 멈추므로 그대로 따로 한 장
+    if (s.clip?.img) out.push({ type: s.type, title: s.title, jpeg: s.clip.img, w: s.clip.w, h: s.clip.h });
   }
   return out;
 }

@@ -789,7 +789,14 @@ def _video_dir():
     return d
 
 
-def video_prompt(name, scene, tone='', sound='music'):
+_COOK_LINES = [
+    '조리 과정 영상이다. 아래 장면의 단계를 적힌 순서대로 자연스럽게 이어서 보여준다(단계 사이는 부드러운 컷 전환 가능).',
+    '단계에 없는 재료·도구·과정을 지어내지 않는다. 김·물·국물·면 같은 질감은 실제 조리처럼 사실적으로.',
+    '마지막 1~2초는 완성된 음식을 그릇에 담아 보여주고, 포장(첨부 사진의 상품)을 옆에 함께 둔다.',
+]
+
+
+def video_prompt(name, scene, tone='', sound='music', kind=''):
     snd = {'music': '잔잔한 배경음악을 넣는다.', 'ambient': '음악 없이 장면에 어울리는 조용한 주변 소리만.',
            'none': '음악·말소리 없이 아주 조용하게.'}.get(sound, '')
     return '\n'.join(x for x in [
@@ -797,14 +804,16 @@ def video_prompt(name, scene, tone='', sound='music'):
         '상품의 모양·색·포장 디자인·글자를 첨부 사진과 똑같이 유지한다. 포장 글자를 새로 지어내거나 바꾸지 않는다.',
         '화면에 자막·문구·로고를 새로 넣지 않는다. 사람은 얼굴 없이 손만. 과장된 효능 연출을 하지 않는다.',
         '카메라는 천천히 부드럽게 움직인다(살짝 다가가기·돌기). 밝고 깨끗한 실사 광고 느낌.',
+        *(_COOK_LINES if kind == 'cook' else []),
         f"상품: {_clip(name, 80)}",
-        f"장면: {_clip(scene, 300) or '깔끔한 테이블 위 상품을 천천히 돌아보는 장면'}",
+        f"장면: {_clip(scene, 500 if kind == 'cook' else 300) or '깔끔한 테이블 위 상품을 천천히 돌아보는 장면'}",
         f"분위기: {TONE_MOOD.get(tone, '')}" if TONE_MOOD.get(tone) else '',
         snd,
     ] if x)
 
 
-def make_video(username, img, mt, name, scene, tone='', duration=8, aspect='16:9', sound='music', log=None):
+def make_video(username, img, mt, name, scene, tone='', duration=8, aspect='16:9', sound='music', log=None,
+               kind=''):
     """제품 사진 → AI 영상(mp4)을 서버에 하루 보관. 반환 {id, seconds, size_kb}. 실패면 ValueError."""
     import os
     import time
@@ -825,7 +834,7 @@ def make_video(username, img, mt, name, scene, tone='', duration=8, aspect='16:9
         except Exception:
             pass
     log(f'영상 만드는 중… (AI, {duration}초 영상 — 1~3분 걸릴 수 있음)')
-    data, err = ai_service.gemini_video(gk, video_prompt(name, scene, tone, sound), img, mt,
+    data, err = ai_service.gemini_video(gk, video_prompt(name, scene, tone, sound, kind), img, mt,
                                         duration=duration, aspect=aspect)
     if not data:
         raise ValueError(f'영상 생성 실패: {err}')

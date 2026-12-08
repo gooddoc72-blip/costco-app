@@ -117,7 +117,7 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
     const imgs: string[] = [];
     for (let i = 0; i < r.length; i++) {
       onMsg(`디자인 이미지 올리는 중… ${i + 1}/${r.length}`);
-      imgs.push((await ddesign.upload(r[i].jpeg.split(',')[1] || '', i)).url);
+      imgs.push((await ddesign.upload(r[i].jpeg.split(',')[1] || '', i, r[i].jpeg.startsWith('data:image/gif') ? 'gif' : 'jpg')).url);
     }
     return { imgs, text: designText(L.plan), log_id: L.res?.log_id ?? null, tone: L.plan.tone };
   });
@@ -593,7 +593,8 @@ export default function DesignPlan({ input, disabled, onUseText, onDesign, openI
               )}
             </div>
 
-            <VideoPanel photo={input.photo} name={input.name} plan={plan} disabled={disabled} />
+            <VideoPanel photo={input.photo} name={input.name} plan={plan} disabled={disabled}
+              onClip={(i, clip) => setSec(i, { clip })} />
 
             {!designOnly && <button onClick={useText} className="w-full border border-violet-400 text-violet-800 rounded-lg py-2 text-sm">
               📝 이 기획안으로 상세설명 채우기 <span className="text-[11px]">(디자인 없이 글만)</span>
