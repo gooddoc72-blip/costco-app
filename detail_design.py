@@ -76,8 +76,12 @@ DEFAULT_CFG = {
             "- 최상급(최고·1위·유일·100%)은 사실표에 실증이 있을 때만.\n"
             "- 문장은 짧게, 휴대폰 한 화면에 한 메시지."),
         'source': {
-            'costco': ("- 코스트코 매장 정품을 구매해 보내는 상품이다. 'costco' 섹션에 정품 구매·소분 여부(사실표에 있을 때)를 안내한다.\n"
-                       "- 코스트코 상표·로고를 우리 브랜드처럼 쓰지 않는다. 제조사 브랜드명은 사실표 그대로."),
+            'costco': ("- 코스트코 매장에서 정품을 직접 구매해 보내는 구매대행 상품이다(사실표에 소분이 있으면 소분 상품).\n"
+                       "- 'costco' 섹션: 매장에서 직접 구매한 정품이라는 사실, 소비기한·보관, (소분이면) 소분 방식을 사실표 안에서 안내한다.\n"
+                       "- '코스트코'는 다른 글과 같은 크기의 사실 문장으로만 쓴다(예: '코스트코 매장에서 직접 구매해 보내드립니다'). "
+                       "'코스트코 공식'·'코스트코 직영'처럼 관계가 있는 것처럼 쓰지 않는다.\n"
+                       "- 미개봉 정품 구매대행은 커클랜드 등 제품명을 그대로 써도 된다. 소분 상품은 Kirkland를 헤드카피·브랜드처럼 내세우지 않는다.\n"
+                       "- 가성비를 말할 때 비교 기준은 사실표에 있는 값만. 코스트코 매장가를 '정가'처럼 쓰지 않는다."),
             'sourcing': ("- 같은 상품을 여러 곳이 판다. 차별점은 구성·묶음·사용 상황 제안에서 찾는다(사실표 안에서).\n"
                          "- 경쟁사 상세페이지 문구를 흉내 내지 않는다."),
             'brand': ("- 브랜드 키트의 말투·필수 문구·금지 문구를 지킨다. 톤은 브랜드 톤을 쓴다."),
@@ -118,6 +122,48 @@ DEFAULT_CFG = {
             "- 신선식품·과일·음료 → fresh_food / 간편식·빵·간식 → warm_food\n"
             "- 견과·와인·고급 식품·선물 → premium / 세제·주방·생활용품 → clean_living\n"
             "- 유아·키즈·가족 대용량 → family / 화장품·위생 → beauty"),
+        # ── 📚 에이전시 모드 단계별 지시 (전자책 개정판 부록 A-5·A-8·A-9, 12/8) ──
+        'brief': (
+            "너는 광고대행사의 어카운트 플래너다. 카피·디자인을 쓰지 말고 브리프만 만든다.\n"
+            "짧게 쓴다 — 필요한 것은 모두, 필요 없는 것은 하나도 넣지 않는다.\n"
+            "1. objective: 이 페이지의 행동 목표 1개 (예: '대용량이 부담돼 망설이던 사람이 첫 구매')\n"
+            "2. core_target: 나이·성별이 아니라 '처한 상황'으로 1문장 (누구·문제·지금 쓰는 대안)\n"
+            "3. ceps: 이 상품을 떠올리는 구매 상황·장면 3~5개\n"
+            "4. barriers: 살 사람이 망설이는 이유 3~5개, 중요도 순. 각각 풀 수 있는 사실 번호(없으면 빈 배열 = '근거 없음')\n"
+            "   코스트코 상품이면 '정품인가', '정말 싼가(단위가격)', '소비기한·보관'을 먼저 검토한다.\n"
+            "5. cliches: 이 카테고리 상세페이지가 다들 하는 뻔한 말 3~5개(쓰지 않을 말). differentiators: 사실표 안에서 아무도 안 하는 말 후보\n"
+            "6. smp: 한 줄 기획안 — '[타깃]이 [망설임] 때문에 주저했다면, [장면]에서 [이득]을 주는 [상품]'. 태그라인이 아니다.\n"
+            "7. rtb: smp를 직접 받치는 사실 번호 2~4개(쇼핑 목록처럼 다 넣지 않는다)\n"
+            "8. tone: 쓸 형용사 3개(use)와 피할 톤 2개(avoid)\n"
+            "9. mandatories: 꼭 들어갈 것(표시사항·보관·소비기한·비계열 고지·택배비 포함 가격 등 해당되는 것)\n"
+            "10. success_checks: 이 페이지가 잘 됐다고 볼 체크 3개"),
+        'artdir': (
+            "너는 이커머스 아트디렉터다. 섹션마다 사진 컷 지시서(촬영 콘티)를 쓴다.\n"
+            "- cut: 누끼(흰 배경) / 연출(사용 장면) / 디테일(질감·단면 확대) / 사용(손이 쓰는 장면) / 크기(손·일반 물건과 비교) 중 하나\n"
+            "- 사진가처럼 구체적으로: 앵글(탑뷰·45도·아이레벨), 거리(클로즈업·미디엄·와이드), 조명(창가 자연광·소프트박스), "
+            "배경면·소품 최대 3개(구매 상황과 연결), 색 2~3개, 글자 얹을 빈 자리(위·아래·왼쪽)\n"
+            "- 제품 포장·라벨·로고·용량 표기는 실물 그대로 — 새로 그리거나 바꾸지 않는다. AI는 배경·소품 연출에만.\n"
+            "- 장면 속 수량·중량은 실제 판매 단위를 넘지 않는다.\n"
+            "- 쓰지 않는 소품·장면: 혈관·지방세포·장기·의사 가운·청진기·약병, 체험을 말하는 인물, 코스트코 로고·간판·매장 외관·멤버십카드.\n"
+            "- 첫 화면은 사용 장면 + 헤드카피 자리, 구성·소분은 탑뷰 누끼, 품질은 매크로 디테일, 사용법은 손이 나오는 컷."),
+        'review': (
+            "너는 크리에이티브 디렉터다. 점수를 매기지 말고 항목마다 pass(true/false)로 판정한다.\n"
+            "false면 문제 문구를 quote에 그대로 인용하고 fix에 고칠 방법을 쓴다. 길거나 화려하다고 좋은 것이 아니다.\n"
+            "[전략]\n"
+            "S1 헤드카피+서브카피만 보고 '무엇을, 누구에게, 왜' 파는지 알 수 있는가\n"
+            "S2 헤드카피가 브리프 smp와 같은 방향인가(다른 소구점으로 새지 않았나)\n"
+            "S3 망설임 rank 1~3이 각각 근거 있는 섹션으로 풀리는가\n"
+            "S4 섹션마다 전하는 말이 하나이고 같은 말을 반복하지 않는가\n"
+            "[사실·규정]\n"
+            "F1 숫자·원산지·성분·인증 주장이 모두 사실표 값과 같은가(인용해 대조)\n"
+            "F2 질병 예방·치료 암시, 건강기능식품 오인, 근거 없는 최상급·순위, 가짜 긴급성, 지어낸 후기·선택 비율이 없는가\n"
+            "F3 브리프 mandatories가 모두 들어갔는가\n"
+            "[완성도]\n"
+            "C1 브리프 cliches 표현을 쓰지 않았는가\n"
+            "C2 '프리미엄'·'최고의 품질' 같은 추상어 대신 사실표 값과 장면으로 썼는가\n"
+            "C3 사진 지시가 섹션 메시지를 보여 주는가\n"
+            "C4 제목·이미지 문구 글자 수를 지켰는가\n"
+            "코드 검사 결과가 함께 오면 숫자·금지어 판정은 코드 결과를 따른다."),
     },
     'banned': [
         '치료', '완치', '예방', '면역력', '항암', '혈압', '혈당', '해독', '디톡스', '특효', '기적',
@@ -125,6 +171,30 @@ DEFAULT_CFG = {
         '반품 불가', '환불 불가', '교환 불가', '오늘만', '마감 임박', '품절 임박',
     ],
 }
+
+# ── 📚 고정 규칙 (전자책 개정판 H1~H14, 12/8) ──────────────────────
+# 관리자가 저장한 프롬프트(cfg)가 기본값을 덮어써도 이 규칙은 항상 붙는다 — 법·플랫폼 위반 소지라 끌 수 없게.
+HARD_BANNED = [
+    '항산화', '항염', '지방 배출', '지방 분해', '지방 연소', '식욕 억제', '체지방 감소', '독소 배출',
+    '위고비', 'GLP-1', '최저가', 'No.1', '의사가 추천', '약사가 추천', '전문가 추천', '코스트코 공식', '코스트코 직영',
+]
+COSTCO_NOTICE = '본 상점은 코스트코와 제휴·계열 관계가 없습니다'
+RULES_V2 = (
+    "[고정 규칙 — 항상 지킨다]\n"
+    "- 숫자·원산지·성분·인증 주장은 사실표 값 그대로. 섹션 facts에 근거 번호를 단다.\n"
+    "- 첫 화면(hero + 헤드카피·서브카피)에 상품명, 용량·개수, 단위 가격(사실표에 있을 때), 핵심 이득 1개가 다 보이게 한다.\n"
+    "- 단위 가격: 450g(ml) 미만 상품은 '1개당'을, 그 이상은 '100g당'을 앞세운다. 사실표의 계산값 그대로 쓴다.\n"
+    "- 섹션 하나에 전하는 말은 하나. 같은 말을 두 섹션에 반복하지 않는다.\n"
+    "- 후기·별점·구매 건수·만족도 섹션을 만들지 않는다(사실표에 없다).\n"
+    "- 의사·약사·전문가·체험자 인물, '○○가 추천' 표현을 쓰지 않는다. 사진 지시에도 인물 체험 장면을 넣지 않는다.\n"
+    "- '프리미엄', '최고의 품질', '엄선한' 같은 추상어 대신 사실표 값과 구체적 장면으로 쓴다.\n"
+    "- 헤드카피 다른 안은 서로 다른 각도(공감·근거·상황)로 쓴다. 말만 바꾼 같은 안 금지.\n"
+    "- 쓸 수 있었지만 근거가 약해 뺀 포인트는 dropped에 이유와 함께 적는다.")
+RULES_COSTCO = (
+    "[코스트코 구매대행 고정 규칙]\n"
+    "- 코스트코 로고·간판·멤버십카드를 쓰거나 사진 지시에 넣지 않는다. '코스트코'는 사실 문장으로만.\n"
+    "- 소분 상품이면 Kirkland를 헤드카피·브랜드 자리에 쓰지 않는다.\n"
+    f"- 'costco' 섹션 items 마지막 줄은 '{COSTCO_NOTICE}' (코드가 없으면 넣는다).")
 
 
 # ── 설정 (관리자만 고친다) ────────────────────────────────────────
@@ -307,6 +377,7 @@ OUTPUT_RULE = """[출력 형식 — 이 JSON 하나만, 설명·코드블록 없
                "items": ["항목 (30자 이내)"], "overlay": "이미지 위 짧은 문구 (12자 이내)",
                "visual": "사진 연출 지시", "facts": ["F1"]}],
  "missing": ["사실표에 없어 못 쓴 정보"],
+ "dropped": [{"point": "근거가 약해 뺀 포인트", "reason": "뺀 이유"}],
  "risk_notes": ["위반 소지가 있어 사람이 확인해야 할 문구와 이유"]}
 섹션 종류: %s
 섹션은 4~8개. hero를 맨 앞에 둔다.
@@ -371,6 +442,15 @@ def kit_text(kit):
     ] if x)
 
 
+def all_banned(cfg, kit=None):
+    """관리자 금지어 + 고정 금지어 + 브랜드 키트 금지어 (중복 제거, 순서 유지)."""
+    out = []
+    for w in list(cfg.get('banned') or []) + HARD_BANNED + list((kit or {}).get('banned') or []):
+        if w and w not in out:
+            out.append(w)
+    return out
+
+
 def build_prompt(cfg, source, cat_key, facts, extra='', kit=None):
     L = cfg['layers']
     story_ok = source == 'brand' and bool((kit or {}).get('story'))
@@ -385,7 +465,9 @@ def build_prompt(cfg, source, cat_key, facts, extra='', kit=None):
         f"[카테고리 규칙 — {CATEGORIES.get(cat_key, cat_key)}]\n" + L['category'].get(cat_key, ''),
         '[톤 선택 기준]\n' + L['tone_guide'],
         kit_text(kit),
-        '[쓰지 않는 표현]\n' + ', '.join(cfg['banned']),
+        RULES_V2,
+        RULES_COSTCO if source == 'costco' else '',
+        '[쓰지 않는 표현]\n' + ', '.join(all_banned(cfg)),
         OUTPUT_RULE % (', '.join(TONES), ', '.join(f"{k}({v})" for k, v in SECTION_TYPES.items())),
     ] if x.strip())
     user = ('[사실표]\n' + facts_text(facts)
@@ -425,7 +507,25 @@ def normalize(plan, cat_key):
         'subcopy': _s(p.get('subcopy')), 'sections': secs,
         'missing': [_s(x) for x in (p.get('missing') or []) if _s(x)][:12],
         'risk_notes': [_s(x) for x in (p.get('risk_notes') or []) if _s(x)][:12],
+        'dropped': [{'point': _s(x.get('point')), 'reason': _s(x.get('reason'))}
+                    for x in (p.get('dropped') or []) if isinstance(x, dict) and _s(x.get('point'))][:8],
+        'brief': p.get('brief') if isinstance(p.get('brief'), dict) else None,
     }
+
+
+def ensure_costco_notice(plan):
+    """코스트코 구매대행: 비계열 고지를 costco 섹션(없으면 notice, 그것도 없으면 새 섹션)에 넣는다."""
+    secs = plan.get('sections') or []
+    if any(COSTCO_NOTICE in ' '.join([s.get('body', '')] + (s.get('items') or [])) for s in secs):
+        return plan
+    tgt = next((s for s in secs if s['type'] == 'costco'), None) or next((s for s in secs if s['type'] == 'notice'), None)
+    if tgt:
+        tgt['items'] = (tgt.get('items') or [])[:7] + [COSTCO_NOTICE]
+    else:
+        secs.append({'type': 'costco', 'title': '구매 안내', 'body': '', 'items': [COSTCO_NOTICE],
+                     'overlay': '', 'visual': '', 'facts': []})
+    plan['sections'] = secs
+    return plan
 
 
 _NUM = re.compile(r'\d[\d,]*(?:\.\d+)?')
@@ -492,6 +592,15 @@ def check(plan, facts, banned):
             out.append({'level': 'info', 'where': where, 'msg': f'{len(t)}자 — {lim}자 이내 권장'})
     if not plan.get('sections'):
         out.append({'level': 'warn', 'where': '섹션', 'msg': '섹션이 없습니다'})
+    # 첫 화면 4요소 중 단위 가격 — 사실표에 있는데 첫 화면에 없으면 (가성비가 핵심인 상품에서 가장 큰 손실)
+    up = next((x['v'] for x in facts if x['k'] == '단위 가격'), '')
+    if up:
+        hero = next((s for s in plan.get('sections') or [] if s.get('type') == 'hero'), {})
+        first = ' '.join([_s(plan.get('headline')), _s(plan.get('subcopy')), _s(hero.get('title')),
+                          _s(hero.get('body')), _s(hero.get('overlay'))] + list(hero.get('items') or []))
+        if '당' not in first:
+            out.append({'level': 'warn', 'where': '첫 화면',
+                        'msg': f'단위 가격({up})이 첫 화면에 없습니다 — hero 항목에 넣으면 가성비가 바로 보입니다'})
     out += flow_check(plan)
     return out
 
@@ -921,7 +1030,7 @@ def generate(username, img, mt, f, source='costco', extra='', log=None, mode='qu
     if len(facts) < 3:
         raise ValueError('사실표가 너무 비었습니다 — 상품명·용량·한글표시사항을 먼저 채워 주세요')
     kit = get_kit(kit_id)
-    banned = cfg['banned'] + [w for w in (kit or {}).get('banned', []) if w not in cfg['banned']]
+    banned = all_banned(cfg, kit)
     meeting = []
     if mode == 'agency':
         import detail_agency
@@ -937,6 +1046,8 @@ def generate(username, img, mt, f, source='costco', extra='', log=None, mode='qu
     plan = normalize(raw, cat_key)
     if not (source == 'brand' and (kit or {}).get('story')):
         plan['sections'] = [x for x in plan['sections'] if x['type'] != 'story']   # 근거 없는 이야기는 버린다
+    if source == 'costco':
+        ensure_costco_notice(plan)
     log('검사 중… (금지어·숫자)')
     checks = check(plan, facts, banned)
     try:

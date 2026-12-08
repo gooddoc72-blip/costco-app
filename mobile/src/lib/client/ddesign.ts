@@ -47,6 +47,7 @@ export interface DesignMeta {
 }
 export interface PromptLayers {
   role: string; common: string; story: string; tone_guide: string; scene: string;
+  brief: string; artdir: string; review: string;   // 🏢 에이전시 모드 단계별 지시 (12/8)
   source: Record<string, string>; category: Record<string, string>;
 }
 export interface RenewalProduct {

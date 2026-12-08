@@ -33,7 +33,8 @@ const SCENE_TYPES = ['lifestyle', 'howto', 'recipe', 'empathy', 'features', 'pro
 /** 🍳 단계(items)마다 이미지를 만들 수 있는 섹션 */
 const STEP_TYPES = ['howto', 'recipe'];
 
-const ROLE_IC: Record<string, string> = { '리서처': '🔎', '기획·카피': '✍️', '검수': '🧐', '수정': '🔧' };
+const ROLE_IC: Record<string, string> = { '리서처': '🔎', '플래너': '🧭', '기획·카피': '✍️', '아트디렉터': '📷',
+  '검수': '🧐', 'CD 검수': '🧐', '수정': '🔧' };
 function MeetingLine({ m }: { m: Meeting }) {
   const o = m.out as Record<string, unknown>;
   const issues = Array.isArray(o.issues) ? (o.issues as { where?: string; problem?: string; fix?: string }[]) : null;
@@ -41,7 +42,7 @@ function MeetingLine({ m }: { m: Meeting }) {
     <li className="border-l-2 border-violet-200 pl-2">
       <b>{ROLE_IC[m.role] || '•'} {m.role}</b> <span className="text-gray-400">{m.provider}</span>
       {issues ? (
-        <div>{o.pass ? '✅ 통과' : '❌ 고칠 점 있음'}{o.score != null && ` · ${o.score}점`}
+        <div>{o.pass ? '✅ 통과' : '❌ 고칠 점 있음'}{o.score != null && ` · ${o.score}${typeof o.score === 'number' ? '점' : ''}`}
           {issues.map((x, i) => <div key={i} className="text-gray-600">- {x.where}: {x.problem} → {x.fix}</div>)}</div>
       ) : (
         <pre className="whitespace-pre-wrap text-gray-600 font-sans">{Object.entries(o).map(([k, v]) =>

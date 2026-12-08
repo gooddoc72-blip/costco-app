@@ -68,7 +68,7 @@ def check(req: CheckReq, user: dict = Depends(require_login)):
     p = dd.normalize(req.plan, 'living')
     p['tone'] = req.plan.get('tone') if req.plan.get('tone') in dd.TONES else p['tone']
     kit = dd.get_kit(req.kit_id) or {}
-    return {'checks': dd.check(p, req.facts, cfg['banned'] + kit.get('banned', []))}
+    return {'checks': dd.check(p, req.facts, dd.all_banned(cfg, kit))}
 
 
 @router.post("/text")
