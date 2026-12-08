@@ -1160,10 +1160,23 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 # 혜택(리뷰포인트) 프리셋도 다른 등록 경로와 동일하게 함께 건다.
                 _ph_benefits = _render_benefit_box(USERNAME)
 
+                # 버튼이 왜 꺼졌는지 바로 위에 보여 준다 — 경고가 화면 위쪽에만 있으면 못 찾는다
+                _ec_s = _ec.strip()
+                _ph_missing = [m for ok, m in [
+                    (bool(_prod_imgs), "제품 사진"),
+                    (bool(_en.strip()), "상품명"),
+                    (bool(_ec_s), "카테고리ID"),
+                    (not _ec_s or _ec_s.isdigit(),
+                     f"카테고리ID는 숫자여야 합니다('{_ec_s}' 입력됨) — 이름은 오른쪽 🔍 검색에서 골라 주세요"),
+                    (_es > 0, "판매가(마진계산기)"),
+                    (bool(_costco_no.strip()), "코스트코 상품번호(자체코드)"),
+                    (bool(_vol_eff), "용량/중량"),
+                ] if not ok]
+                if _ph_missing:
+                    st.warning("🔒 등록 버튼이 꺼져 있습니다 — 아래를 채워 주세요: " + " · ".join(_ph_missing)
+                               + "  \n(칸에 입력한 뒤 Enter를 누르거나 다른 곳을 한 번 눌러야 반영됩니다)")
                 if st.button("🛍 네이버 등록", type="primary", key="ph_reg1",
-                             disabled=not (_prod_imgs and _en.strip() and _ec.strip()
-                                           and _es > 0 and _costco_no.strip()
-                                           and _vol_eff)):
+                             disabled=bool(_ph_missing)):
                     import tempfile, os as _os3
                     with st.spinner(f"제품사진 {len(_prod_imgs)}장 업로드 → 네이버 등록 중..."):
                         _cdns = []
