@@ -486,8 +486,9 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
                 + (f" · {r['결제']}" if r['결제'] else "")
                 + (f" · 💳 예치금 입금 **{fmt(_chg_day[_sd])}원**"
                    if _chg_day.get(_sd) else "")
-                + (f" → 차감 후 잔액 **{fmt(_bal_after[_sd])}원**"
-                   if _sd in _bal_after and _ded.get(_sd) else ""))
+                # 날짜별 '차감 직후 잔액'은 나중에 넣은 예치금이 빠져 마이너스로 보였다(12/10)
+                #   → 지금 예치금 잔액(전체 입금 − 전체 차감)을 보여 준다
+                + (f" → 예치금 잔액 **{fmt(_bal)}원**" if _ded.get(_sd) else ""))
         _box = st.expander(_lbl, expanded=False)
         _meta = " · ".join(x for x in (
             f"청구 {r['청구일시']}" if r['청구일시'] else "",
@@ -510,14 +511,14 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
             if _acct:
                 _parts.append(f"− 🏦 계좌입금 **{fmt(_acct)}원**")
             _line = " ".join(_parts) + f" = 남은 청구 **{fmt(_left_amt)}원**"
-            if _sd in _bal_after:
-                _line += f"  ·  예치금 잔액 **{fmt(_bal_after[_sd])}원**(이날 차감 후)"
+            if _dd:
+                _line += f"  ·  예치금 잔액 **{fmt(_bal)}원**(현재)"
             elif _chg_day.get(_sd):
                 _line += f"  ·  이날 예치금 입금 {fmt(_chg_day[_sd])}원"
             (st.success if not _left_amt else st.warning)(_line)
             # 마이너스로 끝난 날이 여럿이면 가장 최근 날에만 (부족분은 지금 잔액 하나다)
             if (not _ro and _dd and _bal < 0
-                    and _sd == max((k for k, v in _bal_after.items() if v < 0), default='')):
+                    and _sd == max((k for k, v in _ded.items() if v), default='')):
                 _shortfall_pay(_u, _name, _bal, key=f"day_{_u}_{_sd}", by=USERNAME)
             _receipt_original(_sd, _u, _name)
 
