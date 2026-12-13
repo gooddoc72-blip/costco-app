@@ -851,6 +851,104 @@ def get_product_history(owner: str, product_no: str) -> dict:
     return {'lots': lots, 'moves': moves}
 
 
+BORROW_MEMO = '빌려 출고 때 등록'
+
+
+def get_borrow_lots(owner: str) -> list:
+    """보유자의 '빌려 출고 때 등록' 입고분(정상 상태) — 실제 재고가 있는데 장부에서 못 찾아
+    따로 등록·차감된 것. 각 입고분에 차감 기록(moves)을 붙여 돌려준다."""
+    conn = _conn()
+    _ensure_tables(conn)
+    lots = [dict(r) for r in conn.execute(
+        "SELECT * FROM inventory_lots WHERE owner=? AND status='ACTIVE' AND memo LIKE ? "
+        "ORDER BY received_at, id", (str(owner), BORROW_MEMO + '%')).fetchall()]
+    for l in lots:
+        l['moves'] = [dict(r) for r in conn.execute(
+            "SELECT * FROM inventory_moves WHERE lot_id=? ORDER BY id", (l['id'],)).fetchall()]
+    conn.close()
+    return lots
+
+
+def merge_borrow_lots(owner: str, product_no: str, lot_ids: list, by: str = '') -> dict:
+    """빌려 출고로 따로 등록된 입고분의 차감을 그 보유자의 실제 재고(product_no)로 옮긴다.
+
+    차감 기록은 그대로(주문번호·판매자·정산 상태 유지) 실제 입고분을 가리키게 바꾸고 실제
+    재고 남은 수량을 그만큼 줄인다(오래된 입고분부터). 빌려 출고 입고분은 'MERGED'로 닫는다.
+    그 주문의 정산 행 상품번호도 실제 번호로 바꾼다. 실제 재고가 모자라면 그 입고분은 건너뛴다.
+    정산을 취소하면 revert_settle_moves가 실제 재고로 되돌린다.
+    """
+    owner, product_no = str(owner or '').strip(), str(product_no or '').strip()
+    out = {'merged': 0, 'units': 0, 'short': [], 'skipped': []}
+    if not owner or not product_no or product_no.startswith('BORROW-'):
+        out['skipped'].append('실제 상품번호가 필요합니다')
+        return out
+    conn = _conn()
+    _ensure_tables(conn)
+    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    has_settle = bool(conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settle_item'").fetchone())
+    try:
+        for lid in [int(x) for x in (lot_ids or [])]:
+            bl = conn.execute("SELECT * FROM inventory_lots WHERE id=? AND owner=? AND status='ACTIVE' "
+                              "AND memo LIKE ?", (lid, owner, BORROW_MEMO + '%')).fetchone()
+            if not bl or str(bl['product_no']) == product_no:
+                out['skipped'].append(str(lid))
+                continue
+            mvs = conn.execute("SELECT * FROM inventory_moves WHERE lot_id=? ORDER BY id",
+                               (lid,)).fetchall()
+            need = sum(int(m['qty'] or 0) for m in mvs)
+            real = conn.execute(
+                "SELECT id, qty_left FROM inventory_lots WHERE owner=? AND product_no=? "
+                "AND status='ACTIVE' AND qty_left>0 ORDER BY received_at, id",
+                (owner, product_no)).fetchall()
+            if sum(int(r['qty_left']) for r in real) < need:
+                out['short'].append(str(bl['product_name'] or '')[:20])
+                continue
+            left = {int(r['id']): int(r['qty_left']) for r in real}
+            order = [int(r['id']) for r in real]
+            for m in mvs:
+                q = int(m['qty'] or 0)
+                first = True
+                for rid in order:
+                    if q <= 0:
+                        break
+                    take = min(q, left[rid])
+                    if take <= 0:
+                        continue
+                    ex = conn.execute("SELECT id FROM inventory_moves WHERE order_no=? AND lot_id=?",
+                                      (m['order_no'], rid)).fetchone()
+                    if ex:
+                        conn.execute("UPDATE inventory_moves SET qty=qty+? WHERE id=?", (take, ex['id']))
+                    elif first:
+                        conn.execute("UPDATE inventory_moves SET lot_id=?, product_no=?, qty=? WHERE id=?",
+                                     (rid, product_no, take, m['id']))
+                        first = False
+                    else:
+                        conn.execute(
+                            "INSERT INTO inventory_moves (lot_id, product_no, owner, seller, qty, unit_cost, "
+                            "is_cross, surcharge, order_no, dispatched_at, platform, settle_status, "
+                            "settled_at, created_at) VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?,?)",
+                            (rid, product_no, m['owner'], m['seller'], take, m['unit_cost'],
+                             m['is_cross'], m['order_no'], m['dispatched_at'], m['platform'],
+                             m['settle_status'], m['settled_at'], m['created_at']))
+                    conn.execute("UPDATE inventory_lots SET qty_left=qty_left-? WHERE id=?", (take, rid))
+                    left[rid] -= take
+                    q -= take
+                if first:      # 원래 기록이 다른 기록에 합쳐졌다 — 남은 원래 기록은 지운다
+                    conn.execute("DELETE FROM inventory_moves WHERE id=?", (m['id'],))
+                if has_settle and m['order_no']:
+                    conn.execute("UPDATE settle_item SET product_no=? WHERE order_no=? AND product_no=?",
+                                 (product_no, m['order_no'], bl['product_no']))
+            conn.execute("UPDATE inventory_lots SET status='MERGED', qty_left=0, memo=? WHERE id=?",
+                         (f"{bl['memo'] or ''} → {now[:16]} {by} 실제 재고 {product_no}로 옮김", lid))
+            out['merged'] += 1
+            out['units'] += need
+        conn.commit()
+    finally:
+        conn.close()
+    return out
+
+
 # ── ⑤ 500원 정산 장부 (관리자 중개) ───────────────────────
 def record_loan_sale(seller: str, owner: str, product_no: str, product_name: str,
                      qty: int, amount: int, order_no: str, dispatched_at: str = '') -> int:

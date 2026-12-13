@@ -826,7 +826,7 @@ def _user_stock_board(rows, USERNAME=''):
         st.caption("**수량은 소분 단위(판매 1개)**입니다. 줄이면 오래된 입고분부터 빠지고, "
                    "늘리면 '관리자 수동 입고'로 새 입고가 생깁니다(구입가는 최근 입고 단가). "
                    "새 상품을 넣거나 입고를 통째로 취소하려면 아래 **🛠 재고 고치기**를 쓰세요.")
-        _stock_usage(_u, _keys, _agg, _nm)
+        _stock_usage(_u, _keys, _agg, _nm, USERNAME)
         if not _chg:
             return
         st.warning("바뀌는 재고: " + " · ".join(
@@ -852,7 +852,52 @@ def _user_stock_board(rows, USERNAME=''):
             st.rerun()
 
 
-def _stock_usage(owner, keys, agg, nm):
+def _borrow_merge(owner, pno, pname, nm, by=''):
+    """'장부에 재고 없음'으로 빌려 출고돼 따로 등록된 입고분 — 이 재고에서 뺀 것으로 옮긴다."""
+    import pandas as pd
+    try:
+        from db_inventory import get_borrow_lots, merge_borrow_lots
+        import receipt_settle as _rs
+        _bl = [b for b in get_borrow_lots(owner) if str(b['product_no']) != pno]
+    except Exception:
+        return
+    if not _bl:
+        return
+    # 이름이 맞는 것부터 체크해 둔다
+    def _like(b):
+        try:
+            return bool(_rs.best_name_match(str(b['product_name'] or ''),
+                                            [{'_pn': pno, 'name': pname}])[0])
+        except Exception:
+            return False
+    with st.expander(f"🔁 빌려 출고로 따로 등록된 기록 {len(_bl)}건 — 이 재고({pno})에서 뺀 것으로 옮기기",
+                     expanded=any(_like(b) for b in _bl)):
+        st.caption("재고 출고 때 보유자를 골랐는데 주문 번호로 재고를 못 찾아 **'빌려 출고'로 1회용 "
+                   "재고를 따로 만들어 뺀 기록**입니다. 실제로 이 재고를 쓴 것이면 체크하고 옮기세요 — "
+                   "주문·판매자·정산·예치금은 그대로이고, 이 재고 남은 수량만 그만큼 줄어듭니다.")
+        _base = [{
+            '옮기기': _like(b), 'ID': b['id'], '날짜': str(b.get('received_at') or '')[:10],
+            '상품명': str(b.get('product_name') or '')[:36],
+            '판매자': ", ".join(sorted({nm.get(m['seller'], m['seller']) for m in b['moves']})),
+            '주문번호': ", ".join(str(m['order_no']) for m in b['moves']),
+            '수량': sum(int(m['qty'] or 0) for m in b['moves']),
+        } for b in _bl]
+        _ed = st.data_editor(pd.DataFrame(_base), hide_index=True, use_container_width=True,
+                             key=f"bm_ed_{owner}_{pno}",
+                             disabled=[c for c in _base[0] if c != '옮기기'])
+        _ids = [int(r['ID']) for r in _ed.to_dict('records') if r.get('옮기기')]
+        _n = sum(int(r['수량']) for r in _ed.to_dict('records') if r.get('옮기기'))
+        if st.button(f"🔁 {len(_ids)}건({_n}개)을 {pname[:20]}({pno}) 재고에서 뺀 것으로 옮기기",
+                     key=f"bm_go_{owner}_{pno}", disabled=not _ids, type="primary"):
+            _r = merge_borrow_lots(owner, pno, _ids, by=by)
+            _msg = f"✅ {_r['merged']}건 {_r['units']}개 옮김"
+            if _r['short']:
+                _msg += " · ❌ 재고 모자라 못 옮김: " + ", ".join(_r['short'])
+            st.session_state['_usb_msg'] = (not _r['short'], _msg)
+            st.rerun()
+
+
+def _stock_usage(owner, keys, agg, nm, by=''):
     """재고별 사용내역 — 고른 상품의 입고분과 거기서 누가·언제·어느 주문으로 뺐는지."""
     import pandas as pd
     _NO = '— 상품을 고르세요 —'
@@ -878,6 +923,7 @@ def _stock_usage(owner, keys, agg, nm):
     _gap = _in - _out - _left
     st.markdown(f"입고 **{_in}개** − 사용 **{_out}개** = **{_in - _out}개** · 장부 남은 수량 **{_left}개**"
                 + (f" · ⚠️ 차이 {_gap:+d}개(예전 방식 차감 등 기록 없는 변동)" if _gap else " · ✅ 맞음"))
+    _borrow_merge(owner, _pick, agg[_pick]['name'], nm, by)
     st.caption("📥 입고")
     st.dataframe(pd.DataFrame([{
         '입고ID': l['id'], '입고일': str(l.get('received_at') or '')[:10],
