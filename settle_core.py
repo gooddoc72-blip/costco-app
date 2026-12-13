@@ -318,6 +318,33 @@ def _units_of(username, product_no, product_name, qty):
 BORROW_LOT_MEMO = '빌려 출고 때 등록'
 
 
+def _owner_real_pn(owner, r):
+    """보유자의 남은 실제 재고 중 이 행이 쓸 상품번호 — 행 번호가 그 사람 재고에 있으면 그 번호,
+    없으면 상품명으로 찾는다. 못 찾으면 ''."""
+    try:
+        import db_inventory as _inv
+        import receipt_settle as _rs
+        c = _inv._conn()
+        try:
+            lots = [dict(x) for x in c.execute(
+                "SELECT product_no, product_name FROM inventory_lots WHERE owner=? AND status='ACTIVE' "
+                "AND qty_left>0 AND TRIM(COALESCE(product_no,''))<>'' "
+                "AND product_no NOT LIKE 'BORROW-%'", (str(owner),))]
+        finally:
+            c.close()
+        if not lots:
+            return ''
+        pn = str(r.get('costco_no') or '').strip()
+        if pn and any(str(l['product_no']) == pn for l in lots):
+            return pn
+        b, _ = _rs.best_name_match(str(r.get('product_name') or ''),
+                                   [{'_pn': str(l['product_no']), 'name': str(l['product_name'] or '')}
+                                    for l in lots])
+        return b['_pn'] if b else ''
+    except Exception:
+        return ''
+
+
 def is_borrow_row(r):
     """남의 재고를 빌려 보낸 행인가 — 보유자(또는 장부에 없던 빌려준 사람)가 판매자와 다르다."""
     _u = str(r.get('username') or '').strip()
@@ -362,6 +389,15 @@ def commit_borrow(settle_date, rows, by=''):
     for r in todo:
         _lo = str(r.get('loan_owner') or '').strip()
         if not _lo:
+            continue
+        # 빌려준 사람 재고가 실제로 장부에 있으면(번호가 달랐거나 비어 못 찾았을 뿐) 1회용
+        #   재고를 새로 만들지 않고 그 재고에서 뺀다 — 12/11 정의정 그릭요거트 8건이
+        #   BORROW 재고로 등록돼 실제 재고(599369)가 줄지 않았다.
+        _real = _owner_real_pn(_lo, r)
+        if _real:
+            r['costco_no'] = _real
+            r['stock_owner'] = _lo
+            r['loan_owner'] = ''
             continue
         # 장부에 없던 물건 — 빌려준 사람 재고로 먼저 등록. 번호를 모르면 이 주문 전용 번호로
         _pno = str(r.get('costco_no') or '').strip() or f"BORROW-{r.get('order_no')}"
