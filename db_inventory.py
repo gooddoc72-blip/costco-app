@@ -855,13 +855,14 @@ BORROW_MEMO = '빌려 출고 때 등록'
 
 
 def get_borrow_lots(owner: str) -> list:
-    """보유자의 '빌려 출고 때 등록' 입고분(정상 상태) — 실제 재고가 있는데 장부에서 못 찾아
-    따로 등록·차감된 것. 각 입고분에 차감 기록(moves)을 붙여 돌려준다."""
+    """보유자의 빌려 출고 입고분 — 실제 재고가 있는데 장부에서 못 찾아 따로 등록·차감된 것
+    ('빌려 출고 때 등록' 메모·'BORROW-' 번호·예전 LOAN 상태). 다 쓴 것(남은 0)만 — 남은 수량이
+    있는 건 실제로 있는 물건일 수 있어 옮기지 않는다. 각 입고분에 차감 기록(moves)을 붙인다."""
     conn = _conn()
     _ensure_tables(conn)
     lots = [dict(r) for r in conn.execute(
-        "SELECT * FROM inventory_lots WHERE owner=? AND status='ACTIVE' AND memo LIKE ? "
-        "ORDER BY received_at, id", (str(owner), BORROW_MEMO + '%')).fetchall()]
+        "SELECT * FROM inventory_lots WHERE owner=? AND status IN ('ACTIVE','LOAN') AND COALESCE(qty_left,0)=0 AND (memo LIKE ? OR product_no LIKE 'BORROW-%') AND EXISTS (SELECT 1 FROM inventory_moves mv WHERE mv.lot_id=inventory_lots.id) "
+        "ORDER BY received_at, id", (str(owner), '%' + BORROW_MEMO + '%')).fetchall()]
     for l in lots:
         l['moves'] = [dict(r) for r in conn.execute(
             "SELECT * FROM inventory_moves WHERE lot_id=? ORDER BY id", (l['id'],)).fetchall()]
@@ -889,8 +890,9 @@ def merge_borrow_lots(owner: str, product_no: str, lot_ids: list, by: str = '') 
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settle_item'").fetchone())
     try:
         for lid in [int(x) for x in (lot_ids or [])]:
-            bl = conn.execute("SELECT * FROM inventory_lots WHERE id=? AND owner=? AND status='ACTIVE' "
-                              "AND memo LIKE ?", (lid, owner, BORROW_MEMO + '%')).fetchone()
+            bl = conn.execute("SELECT * FROM inventory_lots WHERE id=? AND owner=? AND "
+                              "status IN ('ACTIVE','LOAN') AND COALESCE(qty_left,0)=0 AND (memo LIKE ? OR product_no LIKE 'BORROW-%') AND EXISTS (SELECT 1 FROM inventory_moves mv WHERE mv.lot_id=inventory_lots.id)",
+                              (lid, owner, '%' + BORROW_MEMO + '%')).fetchone()
             if not bl or str(bl['product_no']) == product_no:
                 out['skipped'].append(str(lid))
                 continue

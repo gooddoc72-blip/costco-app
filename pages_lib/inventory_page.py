@@ -862,6 +862,7 @@ def _borrow_merge(owner, pno, pname, nm, by=''):
     except Exception:
         return
     if not _bl:
+        st.caption("ℹ️ 이 사람 재고를 '빌려 출고'로 따로 등록해 뺀 기록은 없습니다.")
         return
     # 이름이 맞는 것부터 체크해 둔다
     def _like(b):
@@ -871,7 +872,7 @@ def _borrow_merge(owner, pno, pname, nm, by=''):
         except Exception:
             return False
     with st.expander(f"🔁 빌려 출고로 따로 등록된 기록 {len(_bl)}건 — 이 재고({pno})에서 뺀 것으로 옮기기",
-                     expanded=any(_like(b) for b in _bl)):
+                     expanded=True):
         st.caption("재고 출고 때 보유자를 골랐는데 주문 번호로 재고를 못 찾아 **'빌려 출고'로 1회용 "
                    "재고를 따로 만들어 뺀 기록**입니다. 실제로 이 재고를 쓴 것이면 체크하고 옮기세요 — "
                    "주문·판매자·정산·예치금은 그대로이고, 이 재고 남은 수량만 그만큼 줄어듭니다.")
