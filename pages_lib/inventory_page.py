@@ -826,6 +826,7 @@ def _user_stock_board(rows, USERNAME=''):
         st.caption("**수량은 소분 단위(판매 1개)**입니다. 줄이면 오래된 입고분부터 빠지고, "
                    "늘리면 '관리자 수동 입고'로 새 입고가 생깁니다(구입가는 최근 입고 단가). "
                    "새 상품을 넣거나 입고를 통째로 취소하려면 아래 **🛠 재고 고치기**를 쓰세요.")
+        _stock_usage(_u, _keys, _agg, _nm)
         if not _chg:
             return
         st.warning("바뀌는 재고: " + " · ".join(
@@ -849,6 +850,56 @@ def _user_stock_board(rows, USERNAME=''):
             st.session_state['_usb_msg'] = (
                 not _bad, f"✅ {_name} 재고 {_ok}건 수정" + (" · ❌ " + " / ".join(_bad) if _bad else ""))
             st.rerun()
+
+
+def _stock_usage(owner, keys, agg, nm):
+    """재고별 사용내역 — 고른 상품의 입고분과 거기서 누가·언제·어느 주문으로 뺐는지."""
+    import pandas as pd
+    _NO = '— 상품을 고르세요 —'
+    _pick = st.selectbox(
+        "🔎 재고별 사용내역", [_NO] + list(keys), key=f"usb_hist_{owner}",
+        format_func=lambda k: k if k == _NO else
+        f"{agg[k]['name'][:30]} ({k}) · 남은 {agg[k]['left']}개")
+    if _pick == _NO:
+        return
+    try:
+        from db_inventory import get_product_history
+        from stock_audit import PLATFORM_LABEL
+        _h = get_product_history(owner, _pick)
+    except Exception as e:
+        st.error(f"사용내역을 읽지 못했습니다: {e}")
+        return
+    _lots, _mv = _h['lots'], _h['moves']
+    _act = [l for l in _lots if str(l.get('status') or '') == 'ACTIVE']
+    _in = sum(int(l['qty_in'] or 0) for l in _act)
+    _left = sum(int(l['qty_left'] or 0) for l in _act)
+    _out = sum(int(m['qty'] or 0) for m in _mv
+               if any(l['id'] == m['lot_id'] for l in _act))
+    _gap = _in - _out - _left
+    st.markdown(f"입고 **{_in}개** − 사용 **{_out}개** = **{_in - _out}개** · 장부 남은 수량 **{_left}개**"
+                + (f" · ⚠️ 차이 {_gap:+d}개(예전 방식 차감 등 기록 없는 변동)" if _gap else " · ✅ 맞음"))
+    st.caption("📥 입고")
+    st.dataframe(pd.DataFrame([{
+        '입고ID': l['id'], '입고일': str(l.get('received_at') or '')[:10],
+        '입고': int(l['qty_in'] or 0), '남음': int(l['qty_left'] or 0),
+        '상태': '정상' if str(l.get('status') or '') == 'ACTIVE' else '취소',
+        '구입가(1개)': int(l.get('unit_cost') or 0), '메모': str(l.get('memo') or ''),
+    } for l in _lots]), use_container_width=True, hide_index=True)
+    st.caption(f"📤 사용내역 {len(_mv)}건 — 수량이 −면 되돌린 것")
+    if not _mv:
+        st.info("이 재고에서 빠진 기록이 없습니다.")
+        return
+    _lot_st = {l['id']: str(l.get('status') or '') for l in _lots}
+    st.dataframe(pd.DataFrame([{
+        '날짜': str(m.get('dispatched_at') or m.get('created_at') or '')[:16],
+        '구분': PLATFORM_LABEL.get(m.get('platform') or '', m.get('platform') or ''),
+        '사용자': (nm.get(m['seller'], m['seller']) + ('' if m['seller'] == owner else ' (타인)')),
+        '주문번호': str(m.get('order_no') or ''),
+        '수량': int(m['qty'] or 0),
+        '정산': {'PENDING': '대기', 'SETTLED': '정산됨', 'SELF': '본인'}.get(
+            str(m.get('settle_status') or ''), str(m.get('settle_status') or '')),
+        '입고ID': m['lot_id'] if _lot_st.get(m['lot_id']) == 'ACTIVE' else f"{m['lot_id']}(취소)",
+    } for m in _mv]), use_container_width=True, hide_index=True)
 
 
 #: 사용자가 직접 넣은 입고 표시 — 본인이 취소할 수 있는 입고를 가려내는 데 쓴다

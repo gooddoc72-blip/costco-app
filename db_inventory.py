@@ -833,6 +833,24 @@ def get_moves(seller: str = None, owner: str = None, only_cross: bool = False,
     return [dict(r) for r in rows]
 
 
+def get_product_history(owner: str, product_no: str) -> dict:
+    """한 보유자의 한 상품 — 입고분(취소 포함)과 그 입고분에서 빠진 기록 전부(오래된 순)."""
+    conn = _conn()
+    _ensure_tables(conn)
+    lots = [dict(r) for r in conn.execute(
+        "SELECT * FROM inventory_lots WHERE owner=? AND product_no=? ORDER BY received_at, id",
+        (str(owner), str(product_no))).fetchall()]
+    moves = []
+    if lots:
+        ids = [l['id'] for l in lots]
+        moves = [dict(r) for r in conn.execute(
+            "SELECT * FROM inventory_moves WHERE lot_id IN (%s) "
+            "ORDER BY COALESCE(NULLIF(dispatched_at,''), created_at), id" % ','.join('?' * len(ids)),
+            ids).fetchall()]
+    conn.close()
+    return {'lots': lots, 'moves': moves}
+
+
 # ── ⑤ 500원 정산 장부 (관리자 중개) ───────────────────────
 def record_loan_sale(seller: str, owner: str, product_no: str, product_name: str,
                      qty: int, amount: int, order_no: str, dispatched_at: str = '') -> int:
