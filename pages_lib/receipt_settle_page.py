@@ -3015,6 +3015,21 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                     return _b['_pn']
             return _c3
 
+        def _owner_pn(order, owner):
+            """고른 보유자의 재고 중 이 주문 상품명과 맞는 것의 상품번호.
+            주문 번호(다른 상품번호·빈칸)로는 그 사람 재고가 안 보일 때 쓴다 — 못 찾으면
+            '장부에 재고 없음'으로 빌려 출고(BORROW 재고 새로 등록)돼 실제 재고가 안 줄었다
+            (12/11 김미진·김미영 그릭요거트 8건 → 정의정 재고 그대로)."""
+            _pool = [c for c in _stock_cands
+                     if ((_stock.get(c['_pn']) or {}).get(owner) or {}).get('qty', 0) > 0]
+            if not owner or not _pool:
+                return ''
+            try:
+                _b, _ = _rs.best_name_match(str(order.get('product_name') or ''), _pool)
+            except Exception:
+                _b = None
+            return _b['_pn'] if _b else ''
+
         def _auto_owner(cno, me):
             """자동 보유자 — 판매자 본인 재고가 있으면 본인, 없으면 가장 많이 가진 사람."""
             _h = _stock.get(cno) or {}
@@ -3214,6 +3229,11 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                 _have = _stock.get(_cno) or {}
                 if not _own:
                     _own = _auto_owner(_cno, _me)
+                if (_own and _own not in _have and _n(_r.get('재고 상품번호'))
+                        in ('', _n(_pn_of[_i] if _i < len(_pn_of) else ''))):
+                    _alt = _owner_pn(_o, _own)
+                    if _alt:
+                        _cno, _have = _alt, (_stock.get(_alt) or {})
                 _cost = int((_have.get(_own) or {}).get('cost') or 0)
                 _cross = bool(_own and _own != _me)
                 _in_ledger = bool(_own and _own in _have)

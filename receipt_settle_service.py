@@ -627,6 +627,20 @@ class _Unmatched:
                 return b['_pn']
         return c
 
+    def owner_pn(self, o, owner):
+        """고른 보유자의 재고 중 이 주문 상품명과 맞는 것의 상품번호(없으면 '').
+        주문 번호로 그 사람 재고가 안 보이면 빌려 출고(BORROW 새 재고)로 빠져 실제 재고가
+        안 줄었다 — 그 사람 재고를 이름으로 찾아 거기서 뺀다."""
+        pool = [x for x in self.cands
+                if ((self.stock.get(x['_pn']) or {}).get(owner) or {}).get('qty', 0) > 0]
+        if not owner or not pool:
+            return ''
+        try:
+            b, _ = _rs.best_name_match(str(o.get('product_name') or ''), pool)
+        except Exception:
+            b = None
+        return b['_pn'] if b else ''
+
     def auto_owner(self, cno, me):
         h = self.stock.get(cno) or {}
         if (h.get(me) or {}).get('qty', 0) > 0:
@@ -770,6 +784,10 @@ def apply_unmatched(d, decisions, by=''):
         if how == 'stock':
             own = str(a.get('owner') or '') or U.auto_owner(cno, me)
             have = U.stock.get(cno) or {}
+            if own and own not in have:
+                alt = U.owner_pn(o, own)
+                if alt:
+                    cno, have = alt, (U.stock.get(alt) or {})
             cost = int((have.get(own) or {}).get('cost') or 0)
             cross = bool(own and own != me)
             in_ledger = bool(own and own in have)
