@@ -144,10 +144,17 @@ def _consume_inventory(conn, username: str, orders: list, dispatched_at: str,
     items = _resolve_order_items(conn, order_nos, username=username)
     if not items:
         return res
+    # 재고 자동정리가 '구입 후 발송'으로 판단해 돌려놓은 주문 — 발송 기록을 다시 올려도
+    #   또 빼지 않는다(stock_reconcile)
+    try:
+        import stock_reconcile as _src
+        _restored = _src.restored_orders(order_nos)
+    except Exception:
+        _restored = set()
 
     for o in orders:
         ono = str(o.get('order_no') or o.get('상품주문번호') or '').strip()
-        if not ono:
+        if not ono or ono in _restored:
             continue
         it = items.get(ono)
         if not it:

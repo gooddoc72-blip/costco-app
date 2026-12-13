@@ -253,6 +253,15 @@ def finalize(settle_date, alloc_rows, created_by='', with_fees=False,
     #   예전엔 재고 관리 › 정산 장부에 쌓아 두고 관리자가 따로 정산했다.
     #   적립하면 그 주문의 정산 장부 건은 '정산완료'로 닫는다(두 번 주지 않게).
     stock['credited'] = credit_stock_owners(alloc_rows, settle_date, created_by)
+    # 재고 자동정리 — 이번에 '구입'으로 붙은 주문이 발송 때 본인 재고에서 빠졌으면 돌려놓고,
+    #   이 사용자들의 늦게 등록한 입고는 정산 없는 발송분만큼 뺀다(stock_reconcile)
+    try:
+        import stock_reconcile as _src
+        _us = sorted({str(r['username']) for r in rows if r.get('username')})
+        _os = sorted({str(r['order_no']) for r in rows if str(r.get('order_no') or '')})
+        stock['reconcile'] = _src.run(users=_us, order_nos=_os) if _us else {}
+    except Exception:
+        stock['reconcile'] = {}
     from run_memo import clear as _rm_clear
     _rm_clear()
     return {'saved': len(rows), 'applied': applied, 'dropped': dropped,

@@ -1,4 +1,4 @@
-"""재고 조회 API — Next.js 새 화면(/m/stock)이 부른다. 읽기 전용.
+"""재고 조회 API — Next.js 새 화면(/m/stock)이 부른다. 읽기 전용(재고 자동정리 실행·되돌리기만 예외).
 
 계산은 stock_audit가 한다. 사용자별 현황·검색·이상 점검은 관리자 전용,
 재고 카드는 관리자 또는 본인.
@@ -6,6 +6,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 import stock_audit as sa
+import stock_reconcile as srec
 from api.billing import require_admin, _token
 from db import get_session_user, get_user_info
 
@@ -44,3 +45,26 @@ def search(q: str = Query("", max_length=80), _: dict = Depends(require_admin)):
 @router.get("/checks")
 def checks(force: int = 0, _: dict = Depends(require_admin)):
     return sa.checks(force=bool(force))
+
+
+# ── 재고 자동정리 (stock_reconcile) — 여기만 장부를 바꾼다 ──
+@router.get("/reconcile")
+def reconcile_history(username: str = "", days: int = 60, user: dict = Depends(require_login)):
+    if not user.get("is_admin"):
+        username = user["username"]          # 판매자는 본인 내역만
+    return {"rows": srec.history(username=username, days=max(1, min(int(days), 365))),
+            "start": srec.START, "labels": srec.ACTION_LABEL}
+
+
+@router.post("/reconcile/run")
+def reconcile_run(_: dict = Depends(require_admin)):
+    r = srec.run()
+    return {"restored": r.get("restored", 0), "consumed": r.get("consumed", 0), "error": r.get("error", "")}
+
+
+@router.post("/reconcile/{log_id}/undo")
+def reconcile_undo(log_id: int, user: dict = Depends(require_admin)):
+    ok, msg = srec.undo(log_id, by=user["username"])
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "msg": msg}

@@ -43,6 +43,11 @@ export interface StCheck {
   lot_ids: number[]; fix: string; rows: { order_no: string; date: string; product_name: string }[];
 }
 export interface StChecks { items: StCheck[]; counts: Record<string, number>; checked_at: string }
+export interface StRecRow {
+  id: number; created_at: string; username: string; order_no: string; action: 'restore' | 'consume';
+  lot_id: number; product_no: string; product_name: string; qty: number; unit_cost: number;
+  dispatched_at: string; reason: string; undone_at: string; undone_by: string;
+}
 
 const B = '/api/stock';
 export const stock = {
@@ -51,4 +56,8 @@ export const stock = {
   user: (u: string, empty = true) => call<StCard>('GET', `${B}/user/${encodeURIComponent(u)}?empty=${empty ? 1 : 0}`),
   search: (q: string) => call<StSearch>('GET', `${B}/search?q=${encodeURIComponent(q)}`),
   checks: (force = false) => call<StChecks>('GET', `${B}/checks?force=${force ? 1 : 0}`),
+  // 재고 자동정리 — 이 화면에서 유일하게 장부를 바꾸는 곳(실행·되돌리기는 관리자)
+  recHistory: (days = 60) => call<{ rows: StRecRow[]; start: string; labels: Record<string, string> }>('GET', `${B}/reconcile?days=${days}`),
+  recRun: () => call<{ restored: number; consumed: number; error: string }>('POST', `${B}/reconcile/run`),
+  recUndo: (id: number) => call<{ ok: boolean; msg: string }>('POST', `${B}/reconcile/${id}/undo`),
 };

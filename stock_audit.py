@@ -22,10 +22,10 @@ from db_core import AUTH_DB, DATA_DIR
 PLATFORM_LABEL = {
     'naver': '발송(네이버)', 'coupang': '발송(쿠팡)', 'upload': '발송(파일)',
     'manual': '발송(수동)', 'settle': '영수증 정산 재고출고', 'adjust': '수동 조정',
-    'transfer': '재고 넘기기', 'fix': '정리 스크립트',
+    'transfer': '재고 넘기기', 'fix': '정리 스크립트', 'reconcile': '재고 자동정리(발송)',
 }
 #: 발송이 만든 차감 — 주문 취소면 재고가 돌아와야 한다
-DISPATCH_PLATFORMS = ('naver', 'coupang', 'upload', 'manual')
+DISPATCH_PLATFORMS = ('naver', 'coupang', 'upload', 'manual', 'reconcile')
 CANCEL_STATUS = ('취소완료', 'CANCELED_BY_NOPAYMENT')
 RETURN_STATUS = ('반품완료',)
 OLD_DAYS = 30

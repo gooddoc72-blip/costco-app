@@ -1431,6 +1431,15 @@ def dispatch_consumption(dispatch_date, receipt_nos, matched_keys=None, users=No
         _mk |= {(_norm(r[0]), _norm(r[1])) for r in _c.execute(
             "SELECT username, order_no FROM settle_item "
             "WHERE source='self' AND order_no<>''")}
+        # 본인 재고에서 나간 발송(발송 차감·재고 자동정리) — 정산에 안 붙었으면 재고 출고로
+        #   본다(12/13 '영수증 정산 우선' 규칙). 영수증 잔량에서도 빼면 두 번 쓴 것이 된다.
+        try:
+            _mk |= {(_norm(r[0]), _norm(r[1])) for r in _c.execute(
+                "SELECT seller, order_no FROM inventory_moves WHERE owner=seller "
+                "AND COALESCE(is_cross,0)=0 AND order_no<>'' "
+                "AND platform IN ('naver','coupang','upload','manual','reconcile')")}
+        except Exception:
+            pass
         _c.close()
     except Exception:
         pass

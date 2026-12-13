@@ -297,6 +297,16 @@ def get_deal_request_summary(deal_id: int) -> dict:
 
 
 # ── ③ 재고 입고 ───────────────────────────────────────────
+def _after_intake(owners):
+    """입고 직후 — 그 보유자의 '늦게 등록한 입고' 발송분을 자동 차감한다(stock_reconcile).
+    실패해도 입고는 그대로다."""
+    try:
+        import stock_reconcile as _sr
+        _sr.run(owners=sorted({str(o) for o in owners if str(o or '').strip()}))
+    except Exception:
+        pass
+
+
 def receive_deal_lots(deal_id: int, received_at: str = '', memo: str = '') -> int:
     """승인된 요청들을 재고 lot으로 입고 처리. 이미 입고된 추천건이면 건너뛴다.
 
@@ -340,6 +350,8 @@ def receive_deal_lots(deal_id: int, received_at: str = '', memo: str = '') -> in
         conn.execute("UPDATE bulk_deals SET status='PURCHASED' WHERE id=?", (int(deal_id),))
     conn.commit()
     conn.close()
+    if made:
+        _after_intake([r['username'] for r in reqs])
     return made
 
 
@@ -367,6 +379,7 @@ def add_lot(product_no: str, product_name: str, owner: str, unit_cost: int,
     lot_id = cur.lastrowid
     conn.commit()
     conn.close()
+    _after_intake([owner])
     return int(lot_id or 0)
 
 
@@ -398,6 +411,7 @@ def add_lot_units(product_no: str, product_name: str, owner: str,
     lot_id = cur.lastrowid
     conn.commit()
     conn.close()
+    _after_intake([owner])
     return int(lot_id or 0)
 
 

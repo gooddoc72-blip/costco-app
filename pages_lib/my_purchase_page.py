@@ -37,7 +37,7 @@ def _day_view(USERNAME):
         if disp:
             st.info(f"{ds} 발송 {len(disp)}건은 등록됐고, **아직 정산 전**입니다. "
                     "관리자가 익일 영수증으로 정산하면 청구액이 여기 뜹니다.")
-            _render_dispatch(disp, items)
+            _render_dispatch(disp, items, USERNAME)
         else:
             st.info(f"{ds} 청구 내역이 없습니다. 발송(송장 등록)한 주문을 관리자가 "
                     "익일 영수증으로 정산하면 여기 뜹니다.")
@@ -67,7 +67,7 @@ def _day_view(USERNAME):
 
     if not items:
         st.caption("품목 내역이 없습니다 (비용만 청구된 날).")
-        _render_dispatch(disp, items)
+        _render_dispatch(disp, items, USERNAME)
         return
 
     st.divider()
@@ -86,7 +86,7 @@ def _day_view(USERNAME):
     st.caption("**근거** — 영수증: 그날 코스트코 영수증 실단가 · 재고: 이전 구입분 단가 · "
                "수동: 관리자가 직접 지정한 단가")
 
-    _render_dispatch(disp, items)
+    _render_dispatch(disp, items, USERNAME)
 
 
 def _dispatch_rows(username, ds):
@@ -98,7 +98,7 @@ def _dispatch_rows(username, ds):
         return []
 
 
-def _render_dispatch(disp, items):
+def _render_dispatch(disp, items, username=''):
     """🚚 발송 내역 — 그날 송장 등록해 내보낸 주문.
 
     청구 상세만 보여 주면 '내가 보낸 게 다 청구됐나'를 확인할 방법이 없다.
@@ -113,11 +113,45 @@ def _render_dispatch(disp, items):
         return
 
     _billed = {str(it['order_no']) for it in (items or []) if it.get('order_no')}
+    # 출고 — 재고에서 나갔나 / 사서 보냈나 (재고 자동정리가 정산 기록으로 맞춘 결과)
+    _src_of = {str(it['order_no']): str(it.get('source') or '') for it in (items or [])
+               if it.get('order_no')}
+    try:
+        import stock_reconcile as _src
+        _mv = _src.by_orders(username, [r.get('order_no') for r in disp]) if username else {}
+    except Exception:
+        _mv = {}
+    try:
+        import receipt_settle as _rs
+        _self = bool(username) and _rs.is_self_purchase(username)
+    except Exception:
+        _self = False
+
+    def _out(ono):
+        m = _mv.get(ono) or {}
+        if m.get('stock'):
+            return f"📦 내 재고 {m['stock']}개"
+        if m.get('cross'):
+            return f"🔁 다른 판매자 재고 {m['cross']}개"
+        if _src_of.get(ono) in ('receipt', 'self', 'online') or m.get('restored'):
+            return '🛒 구입 후 발송'
+        if _src_of.get(ono) == 'stock':
+            return '📦 재고'
+        return '—'
+
     _rows = []
     for r in disp:
         _ono = str(r.get('order_no') or '')
+        _o = _out(_ono)
+        if _ono in _billed:
+            _bill = '✅ 청구됨'
+        elif _self:
+            _bill = '— 청구 없음'     # 직접구매 계정은 자기 돈으로 산 물건이라 청구가 없다
+        else:
+            _bill = '⏳ 미청구'
         _rows.append({
-            '청구': '✅ 청구됨' if _ono in _billed else '⏳ 미청구',
+            '청구': _bill,
+            '출고': _o,
             '수취인': str(r.get('recipient') or ''),
             '상품명': str(r.get('product_name') or '')[:44],
             '송장번호': str(r.get('tracking_no') or ''),
@@ -126,6 +160,9 @@ def _render_dispatch(disp, items):
             '발송처리': str(r.get('created_at') or '')[:16],
         })
     st.dataframe(pd.DataFrame(_rows), use_container_width=True, hide_index=True)
+    st.caption("**출고** — 📦 내 재고: 발송처리 때 내 재고에서 빠짐 · 🛒 구입 후 발송: 정산에서 "
+               "그날 산 물건으로 확인돼 재고에서 빼지 않음(빠졌던 것은 자동으로 돌려놓음) · "
+               "— : 재고 차감도 정산도 아직 없음")
 
     _miss = [r for r in _rows if r['청구'] == '⏳ 미청구']
     if _miss:

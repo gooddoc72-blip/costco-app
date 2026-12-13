@@ -5,6 +5,7 @@
  * 재고 장부 계산은 맞는데 입고를 늦게 넣거나, 번호를 못 찾은 발송이 차감을 건너뛰거나,
  * 같은 재고를 두 번 넣어도 그걸 볼 자리가 없었다. 여기서는 찾아서 보여 주기만 하고,
  * 고치는 건 기존 재고 관리 화면(수동 입출고·입고 취소·재고 넘기기)에서 한다.
+ * 예외: 🔄 자동정리 탭(stock_reconcile) — 실행·되돌리기만 장부를 바꾼다.
  * 관리자는 전부, 판매자는 본인 재고 카드만 본다.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -12,10 +13,10 @@ import clsx from 'clsx';
 import { RefreshCw, Search, ChevronDown, ChevronRight } from 'lucide-react';
 import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
-import { stock, StOverview, StCard, StSearch, StChecks, StLot, StMove } from '@/lib/client/stock';
+import { stock, StOverview, StCard, StSearch, StChecks, StLot, StMove, StRecRow } from '@/lib/client/stock';
 import { num } from '@/lib/fmt';
 
-type Tab = 'user' | 'search' | 'checks';
+type Tab = 'user' | 'search' | 'checks' | 'auto';
 
 const KIND_LABEL: Record<string, string> = {
   math: '장부 불일치', dup: '중복 입고 의심', cancel: '취소 주문 차감', return: '반품 미등록',
@@ -52,7 +53,7 @@ export default function StockPage() {
       <main className="px-3 md:px-6 pt-3 pb-24 space-y-4">
         {me?.is_admin && (
           <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit">
-            {([['user', '👤 사용자별'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검']] as [Tab, string][]).map(([t, l]) => (
+            {([['user', '👤 사용자별'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']] as [Tab, string][]).map(([t, l]) => (
               <button key={t} onClick={() => setTab(t)}
                 className={clsx('px-3 py-1.5 rounded-md text-sm', tab === t ? 'bg-white shadow font-bold' : 'text-gray-600')}>{l}</button>
             ))}
@@ -62,6 +63,7 @@ export default function StockPage() {
         {me && tab === 'user' && <UserTab admin={me.is_admin} user={user} setUser={setUser} onErr={setErr} openSearch={openSearch} />}
         {me?.is_admin && tab === 'search' && <SearchTab q={q} setQ={setQ} onErr={setErr} openUser={openUser} />}
         {me?.is_admin && tab === 'checks' && <ChecksTab onErr={setErr} openUser={openUser} openSearch={openSearch} />}
+        {me?.is_admin && tab === 'auto' && <AutoTab onErr={setErr} openSearch={openSearch} />}
       </main>
       <BottomNav />
     </>
@@ -383,6 +385,77 @@ function ChecksTab({ onErr, openUser, openSearch }: {
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** 🔄 재고 자동정리 내역 — 발송 건을 정산 기록으로 '재고 출고 / 구입 후 발송' 판단해 맞춘 결과.
+ *  정산 확정·입고 등록 때 자동으로 돈다. 잘못된 줄은 되돌리면 그 주문은 다시 자동정리하지 않는다. */
+function AutoTab({ onErr, openSearch }: { onErr: (s: string) => void; openSearch: (q: string) => void }) {
+  const [rows, setRows] = useState<StRecRow[] | null>(null);
+  const [start, setStart] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [nm, setNm] = useState<Record<string, string>>({});
+  const load = useCallback(async () => {
+    try {
+      const r = await stock.recHistory(60);
+      setRows(r.rows); setStart(r.start);
+    } catch (e: any) { onErr(e.message || String(e)); }
+  }, [onErr]);
+  useEffect(() => { load(); stock.overview().then(o => setNm(o.names)).catch(() => {}); }, [load]);
+  const run = async () => {
+    setBusy(true); setMsg('');
+    try {
+      const r = await stock.recRun();
+      setMsg(r.error ? `❌ ${r.error}` : `✅ 복구 ${r.restored}건 · 차감 ${r.consumed}건`);
+      await load();
+    } catch (e: any) { onErr(e.message || String(e)); } finally { setBusy(false); }
+  };
+  const undo = async (r: StRecRow) => {
+    if (!confirm(`${r.order_no} ${r.product_name.slice(0, 20)} ${r.qty}개 — 이 자동정리를 되돌릴까요?\n되돌린 주문은 다시 자동정리하지 않습니다.`)) return;
+    try { const x = await stock.recUndo(r.id); setMsg(`✅ ${x.msg}`); await load(); }
+    catch (e: any) { onErr(e.message || String(e)); }
+  };
+  return (
+    <div className="space-y-3">
+      <div className="bg-blue-50 text-blue-900 p-3 rounded-lg text-xs space-y-1">
+        <div><b>판단 기준 — 영수증 정산 우선</b></div>
+        <div>🛒 정산에서 영수증·본인영수증·온라인몰로 붙은 주문 = <b>구입 후 발송</b> → 발송 때 내 재고에서 뺀 것을 <b>돌려놓음</b></div>
+        <div>📦 정산 기록이 없는 주문 = <b>재고 출고</b> → 발송 전에 들어온 내 재고가 안 빠졌으면(입고를 늦게 등록) <b>뺌</b></div>
+        <div className="text-blue-700">정산 확정·입고 등록 때 자동으로 돕니다. {start} 이후 기록만 · 다른 판매자 재고·수동 정산·이미 정산한 차감은 건드리지 않습니다.</div>
+      </div>
+      <div className="flex items-center gap-2">
+        <button onClick={run} disabled={busy} className="flex items-center gap-1 px-3 py-1.5 border rounded text-sm bg-white disabled:opacity-50">
+          <RefreshCw size={14} className={clsx(busy && 'animate-spin')} /> 지금 전체 정리</button>
+        {msg && <span className="text-sm">{msg}</span>}
+      </div>
+      {rows && rows.length === 0 && <div className="bg-gray-50 text-gray-600 p-3 rounded-lg text-sm">최근 60일 자동정리 내역이 없습니다.</div>}
+      {rows && rows.length > 0 && (
+        <section className="bg-white rounded-xl shadow-sm overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-gray-50 text-gray-500"><tr>
+              <th className="p-2 text-left">시각</th><th className="p-2 text-left">판매자</th><th className="p-2 text-left">정리</th>
+              <th className="p-2 text-left">상품</th><th className="p-2 text-right">수량</th><th className="p-2 text-left">주문</th>
+              <th className="p-2 text-left">근거</th><th className="p-2"></th></tr></thead>
+            <tbody>
+              {rows.map(r => (
+                <tr key={r.id} className={clsx('border-t', r.undone_at && 'opacity-40')}>
+                  <td className="p-2 whitespace-nowrap">{r.created_at.slice(5, 16)}</td>
+                  <td className="p-2 whitespace-nowrap">{nm[r.username] || r.username}</td>
+                  <td className="p-2 whitespace-nowrap">{r.action === 'restore' ? '🛒 재고 복구' : '📦 재고 차감'}</td>
+                  <td className="p-2">{r.product_name.slice(0, 28)}</td>
+                  <td className="p-2 text-right">{r.action === 'restore' ? '+' : '−'}{num(r.qty)}</td>
+                  <td className="p-2"><button onClick={() => openSearch(r.order_no)} className="text-blue-600 underline">{r.order_no}</button></td>
+                  <td className="p-2 text-gray-600">{r.reason}</td>
+                  <td className="p-2 whitespace-nowrap">{r.undone_at
+                    ? <span className="text-gray-500">되돌림 {r.undone_at.slice(5, 16)}</span>
+                    : <button onClick={() => undo(r)} className="px-2 py-0.5 border rounded">되돌리기</button>}</td>
+                </tr>))}
+            </tbody>
+          </table>
+        </section>
+      )}
     </div>
   );
 }
