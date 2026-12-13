@@ -659,9 +659,16 @@ _EN_WORD_RE = re.compile(r'[A-Za-z]+')
 
 @lru_cache(maxsize=16384)
 def ko_alias(name: str) -> str:
-    """영문 약칭을 한글 뜻으로 바꾼 이름. 바꿀 낱말이 없으면 그대로."""
-    return _EN_WORD_RE.sub(lambda m: RECEIPT_EN_KO.get(m.group(0).upper(), m.group(0)),
-                           name or '')
+    """영문 약칭을 한글 뜻으로 바꾼 이름. 바꿀 낱말이 없으면 그대로.
+
+    바꾼 낱말은 앞뒤를 띄운다 — 영수증은 'KS그릭요거트'처럼 붙여 쓰는데, 그대로
+    바꾸면 '커클랜드그릭요거트' 한 덩어리가 되어 주문의 '그릭요거트'와 못 견줬다
+    (12/11 김미진 그릭요거트 40건이 영수증 47개를 두고 전부 미매칭).
+    """
+    def _rep(m):
+        _k = RECEIPT_EN_KO.get(m.group(0).upper())
+        return f' {_k} ' if _k else m.group(0)
+    return re.sub(r'\s{2,}', ' ', _EN_WORD_RE.sub(_rep, name or '')).strip()
 
 
 def name_score(order_name: str, ref_name: str):
