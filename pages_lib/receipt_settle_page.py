@@ -1466,6 +1466,18 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     alloc['_carried'] = len(_carry)
             except Exception as _e:
                 st.caption(f"⚠️ 이전 미정산 발송건 조회 실패: {_e}")
+        # 🔁 추가 배송 — 이미 정산된 주문번호로 오늘 또 나간 상자(합배송 나중 상품 등)
+        if _by_dispatch:
+            try:
+                _have = {(r.get('username'), r.get('order_no')) for r in alloc.get('rows') or []}
+                _have |= {(o.get('username'), o.get('order_no'))
+                          for o in alloc.get('unmatched_orders') or []}
+                _ext = _rs.extra_shipments(str(d_day), exclude=_have)
+                if _ext:
+                    alloc['unmatched_orders'] = list(alloc.get('unmatched_orders') or []) + _ext
+                    alloc['_extra'] = len(_ext)
+            except Exception as _e:
+                st.caption(f"⚠️ 추가 배송 조회 실패: {_e}")
         # 매칭을 돌린 시점의 그날 발송건 — 정산 요청 때 '그 뒤에 새로 발송된 건'을 찾는다
         alloc['_disp_keys'] = sorted(_dispatched_keys(d_day))
         st.session_state['rs_alloc'] = alloc
@@ -2912,7 +2924,8 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
         from db_core import get_user_db as _gud
         _by_u = {}
         for _o in _un:
-            _by_u.setdefault(str(_o.get('username') or ''), set()).add(str(_o.get('order_no') or ''))
+            _by_u.setdefault(str(_o.get('username') or ''), set()).add(
+                str(_o.get('base_order_no') or _o.get('order_no') or ''))
         for _u9, _onos9 in _by_u.items():
             _onos9 = [o for o in _onos9 if o]
             if not _u9 or not _onos9:
@@ -2930,7 +2943,8 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
         _disp_ok = True
     except Exception:
         _disp_ok = False
-    _n_nodisp = (sum(1 for _o in _un if (str(_o.get('username') or ''), str(_o.get('order_no') or ''))
+    _n_nodisp = (sum(1 for _o in _un if not _o.get('extra')
+                     and (str(_o.get('username') or ''), str(_o.get('order_no') or ''))
                      not in _disp_at) if _disp_ok else 0)
     _ttl = (f"📋 영수증에 없는 주문 {len(_un)}건 — 그중 **발송 기록 없음 {_n_nodisp}건**"
             if _n_nodisp else f"📋 영수증에 없는 발송건 {len(_un)}건 — 무엇이었는지 고르세요")
@@ -3080,6 +3094,13 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                     "(발송일 칸에 날짜 표시). 여기서 처리하면 **오늘 정산**으로 청구됩니다. "
                     "취소·무상 재발송처럼 청구할 게 아니면 **🚫 청구 안 함**으로 정리하세요 — "
                     "다시 뜨지 않습니다.")
+        _n_extra = sum(1 for o in _un if o.get('extra'))
+        if _n_extra:
+            st.info(f"🔁 **추가 배송 {_n_extra}건** — 이미 다른 날 보내고 정산까지 끝난 주문번호로 "
+                    "오늘 또 나간 상자입니다(합배송으로 나중에 보낸 상품 등). 주문번호 뒤에 '~날짜'를 "
+                    "붙여 원래 주문과 따로 청구합니다. **실제로 나간 상품이 상품명과 다르면 "
+                    "'재고 상품번호'를 고치고**(예: 블루베리 주문에 그릭요거트 → 599369) 보유자를 고르세요. "
+                    "청구할 게 아니면 🚫 청구 안 함.")
         _rows, _pn_of = [], []
         for _o in _un:
             _cno = _find_stock_pn(_o)
@@ -3090,7 +3111,9 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                     (_o.get('username'), _o.get('order_no'))) == 'stock' else _NONE),
                 '판매자': dmap.get(str(_o.get('username') or ''),
                                 str(_o.get('username') or '')),
-                '발송일': ('📌 ' + str(_o.get('carried_from'))[5:]
+                '발송일': ('🔁 추가(처음 ' + str(_o.get('first_dispatch') or '')[5:] + ')'
+                         if _o.get('extra') else
+                         '📌 ' + str(_o.get('carried_from'))[5:]
                          if _o.get('carried_from') else
                          (str(_disp_at.get((str(_o.get('username') or ''),
                                             str(_o.get('order_no') or '')), ''))[5:]
@@ -3103,6 +3126,7 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                 '자동 금액': _auto_amount(_o, _cno, _auto_owner(_cno, str(_o.get('username') or '')),
                                        int(_o.get('qty') or 1)),
                 '재고 보유자': _OWN_AUTO,
+                '재고 상품번호': _cno,
                 '재고 현황': (" · ".join(
                     f"{dmap.get(_ow, _ow)} {_v['qty']}"
                     for _ow, _v in sorted(_have.items(), key=lambda kv: -kv[1]['qty']))
@@ -3143,6 +3167,11 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                          '올라갑니다.'),
                 '참고·영수증가': st.column_config.NumberColumn('참고·영수증가',
                                                         format='%d'),
+                '재고 상품번호': st.column_config.TextColumn(
+                    '재고 상품번호',
+                    help='📦 재고 출고 때 빠질 재고의 코스트코 번호. 주문 상품과 다른 물건이 '
+                         '나갔으면 여기서 고치세요(재고 현황·자동 금액은 처리할 때 이 번호로 '
+                         '다시 계산합니다).'),
                 '메모': st.column_config.TextColumn('메모'),
             })
 
@@ -3174,7 +3203,8 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
             _o = dict(_un[_i])
             _qty = max(1, _cell_int(_r.get('수량'), 1))
             _o['qty'] = _qty
-            _cno = _pn_of[_i] if _i < len(_pn_of) else _n(_o.get('costco_no'))
+            _cno = (_n(_r.get('재고 상품번호'))
+                    or (_pn_of[_i] if _i < len(_pn_of) else _n(_o.get('costco_no'))))
             _amt = _cell_int(_r.get('금액'), 0)
             _memo = str(_r.get('메모') or '').strip()
             _me = str(_o.get('username') or '')

@@ -193,6 +193,16 @@ def run_match(d, by='', carry_days=0):
                 alloc['_carried'] = len(carry)
         except Exception:
             pass
+    # 🔁 추가 배송 — 이미 정산된 주문번호로 오늘 또 나간 상자(합배송 나중 상품 등)
+    try:
+        have = {_key(r) for r in alloc.get('rows') or []} | \
+               {_key(o) for o in alloc.get('unmatched_orders') or []}
+        ext = _rs.extra_shipments(d, exclude=have)
+        if ext:
+            alloc['unmatched_orders'] = list(alloc.get('unmatched_orders') or []) + ext
+            alloc['_extra'] = len(ext)
+    except Exception:
+        pass
     # 남은 발송건(넘친 것·늦게 온 것 포함)을 과거 영수증의 미발송 구매분으로 메꾼다
     if pool:
         try:
@@ -674,6 +684,7 @@ def unmatched_view(alloc, items, names):
             'username': me, 'name': names.get(me, me), 'order_no': str(o.get('order_no') or ''),
             'recipient': str(o.get('recipient') or ''), 'product_name': str(o.get('product_name') or ''),
             'qty': qty, 'carried_from': str(o.get('carried_from') or ''), 'pre': str(o.get('_pre') or ''),
+            'extra': (str(o.get('first_dispatch') or '-') if o.get('extra') else ''),
             'stock_no': cno, 'auto_owner': own, 'auto_amount': U.auto_amount(o, cno, own, qty),
             'stock': [{'owner': ow, 'name': names.get(ow, ow), 'qty': v['qty'], 'cost': v['cost']}
                       for ow, v in sorted(have.items(), key=lambda kv: -kv[1]['qty'])],

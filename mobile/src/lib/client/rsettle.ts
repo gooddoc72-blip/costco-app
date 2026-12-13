@@ -36,6 +36,8 @@ export interface RsView {
 export interface RsUnmatchedDetail {
   username: string; name: string; order_no: string; recipient: string; product_name: string;
   qty: number; carried_from: string; pre: string; stock_no: string;
+  /** 🔁 추가 배송이면 처음 보낸 날짜(이미 정산된 주문번호로 또 나간 상자) */
+  extra?: string;
   auto_owner: string; auto_amount: number; receipt_price: number;
   stock: { owner: string; name: string; qty: number; cost: number }[];
   candidate: { costco_no: string; name: string; price: number } | null;

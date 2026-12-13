@@ -118,7 +118,7 @@ export default function UnmatchedPanel({ v, day, busy, setBusy, onDone, onErr }:
                   <option value="skip">🚫 청구 안 함</option>
                 </select>
               </td>
-              <td className="p-2 whitespace-nowrap">{o.name}{o.carried_from && <div className="text-orange-600">📌 {o.carried_from.slice(5)} 발송</div>}{o.pre === 'over' && <div className="text-orange-600">영수증보다 많이 붙어 자동으로 옮김</div>}</td>
+              <td className="p-2 whitespace-nowrap">{o.name}{o.carried_from && <div className="text-orange-600">📌 {o.carried_from.slice(5)} 발송</div>}{o.pre === 'over' && <div className="text-orange-600">영수증보다 많이 붙어 자동으로 옮김</div>}{o.extra && <div className="text-purple-700">🔁 추가 배송 (처음 {o.extra.slice(5)} 발송·정산됨) — 실제 나간 상품번호 확인</div>}</td>
               <td className="p-2"><span className="font-mono">{o.order_no}</span><div className="text-gray-500">{o.recipient}</div></td>
               <td className="p-2 min-w-[160px]">{o.product_name}
                 {o.candidate && <div className="text-blue-700">🔗 후보: {o.candidate.name} {num(o.candidate.price)}원</div>}

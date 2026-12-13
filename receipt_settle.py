@@ -1152,6 +1152,9 @@ def apply_stock_carry(alloc, stock_pool, users=None):
     _left = []
     _added = 0
     for o in (alloc.get('unmatched_orders') or []):
+        if o.get('extra'):
+            _left.append(o)     # 🔁 추가 배송 — 상품명과 다른 물건일 수 있어 사람이 정한다
+            continue
         nm = _norm(o.get('product_name'))
         qty = max(1, int(o.get('qty') or 1))
         _sq = max(1, int(o.get('split_qty') or 1))
@@ -1448,6 +1451,13 @@ def dispatch_consumption(dispatch_date, receipt_nos, matched_keys=None, users=No
         _online = _op.keys_all() or set()
     except Exception:
         _online = set()
+    # 다른 날짜에 정산이 끝난 주문이 오늘 또 발송된 것(🔁 추가 배송)은 원래 주문으로는 세지
+    #   않는다 — 그 몫은 추가 배송 행('<주문>~MMDD')이 재고 출고·금액 지정으로 따로 정한다.
+    try:
+        from db_settle import settled_order_keys as _sok
+        _mk |= {(_norm(u), _norm(o)) for u, o in _sok(exclude_date=str(dispatch_date))}
+    except Exception:
+        pass
     if users is None:
         users = settle_users(dispatch_date)   # 직접구매 계정 발송건은 기본으로 안 모은다
     used, rows = {}, []
@@ -2505,6 +2515,8 @@ def learn_costco_mappings(rows):
     for r in (rows or []):
         if str(r.get('via') or '') == 'number':
             continue
+        if EXTRA_SEP in str(r.get('order_no') or ''):
+            continue      # 🔁 추가 배송 — 주문 상품과 다른 물건이 나갈 수 있어 배우면 안 된다
         u = _norm(r.get('username'))
         nv = _norm(r.get('naver_no'))
         cno = _norm(r.get('costco_no'))
@@ -2676,6 +2688,95 @@ def dismiss_carry(keys, note=''):
     for u, o in (keys or []):
         d['%s|%s' % (u, o)] = str(note or '청구 안 함')
     set_global_setting(CARRY_DISMISS_KEY, json.dumps(d, ensure_ascii=False))
+
+
+#: 추가 배송 정산 행의 주문번호 표식 — '<원주문번호>~MMDD'
+EXTRA_SEP = '~'
+
+
+def extra_key(order_no, day):
+    return '%s%s%s' % (order_no, EXTRA_SEP, str(day)[5:10].replace('-', ''))
+
+
+def base_order_no(order_no):
+    """추가 배송 행이면 원래 주문번호, 아니면 그대로."""
+    return str(order_no or '').split(EXTRA_SEP)[0]
+
+
+def extra_shipments(day, exclude=None):
+    """🔁 추가 배송 — 그날 발송됐는데 그 주문은 **이미 다른 날짜에 발송·정산이 끝난** 건.
+
+    고객이 합배송으로 여러 상품을 사면, 먼저 보낸 상품의 주문번호로 나중 상자도 찍힌다
+    (12/12 김미진: 블루베리 주문을 12/7·12/8에 보내 정산했고, 12/12에 같은 주문번호로
+    그릭요거트를 추가로 보냄). 주문번호가 이미 정산돼 있어 그날 정산이 다시 모으지 않았고,
+    재고 차감도 주문번호당 한 번이라 빠지지 않았다 → 물건은 나갔는데 청구·재고 둘 다 없음.
+
+    주문번호를 '<원주문>~MMDD'로 따로 잡아 그날 '영수증에 없는 발송건'에 올린다 — 원래 주문
+    정산과 겹치지 않고, 재고 출고(보유자)·금액 지정·청구 안 함을 똑같이 고를 수 있다.
+    실제로 나간 상품이 주문 상품명과 다를 수 있으니(블루베리 주문에 요거트) 화면에서
+    재고 상품번호를 고친다.
+    반환: unmatched_orders와 같은 모양 + extra=True, base_order_no, first_dispatch.
+    """
+    from db_settle import settled_order_keys
+    from db import get_dispatched_orders_with_details
+    _d = str(day)[:10]
+    settled_other = settled_order_keys(exclude_date=_d)
+    dismissed = carry_dismissed()
+    excl = set(exclude or ())
+    out = []
+    for uname in settle_users(_d):
+        try:
+            conn = get_user_db(uname)
+            today = {str(r[0]) for r in conn.execute(
+                "SELECT order_no FROM dispatch_log WHERE substr(dispatched_at,1,10)=? "
+                "AND COALESCE(order_no,'')<>''", (_d,))}
+            first = {}
+            if today:
+                _l = sorted(today)
+                for i in range(0, len(_l), 900):
+                    part = _l[i:i + 900]
+                    for r in conn.execute(
+                            "SELECT order_no, MIN(substr(dispatched_at,1,10)) FROM dispatch_log "
+                            "WHERE order_no IN (%s) AND substr(dispatched_at,1,10)<? GROUP BY order_no"
+                            % ','.join('?' * len(part)), part + [_d]):
+                        first[str(r[0])] = str(r[1])
+            conn.close()
+        except Exception:
+            continue
+        # 앞선 날짜에 이미 나갔고, 원래 주문은 다른 날짜로 정산이 끝났다
+        cand = {o for o in first if (uname, o) in settled_other
+                and not o.startswith(('STOCKIN-', 'NO-'))}
+        cand = {o for o in cand
+                if (uname, extra_key(o, _d)) not in excl
+                and (uname, extra_key(o, _d)) not in settled_other
+                and ('%s|%s' % (uname, extra_key(o, _d))) not in dismissed}
+        if not cand:
+            continue
+        nmap = _naver_to_product_map(uname)
+        try:
+            det = get_dispatched_orders_with_details(uname, _d) or []
+        except Exception:
+            det = []
+        for o in det:
+            ono = _norm(o.get('order_no'))
+            if ono not in cand:
+                continue
+            onv = _norm(o.get('product_no'))
+            prod = nmap.get(onv) or {}
+            try:
+                qty = max(1, int(o.get('qty') or 1))
+            except (TypeError, ValueError):
+                qty = 1
+            out.append({
+                'username': uname, 'order_no': extra_key(ono, _d), 'order_date': _d,
+                'recipient': _norm(o.get('recipient')), 'naver_no': onv,
+                'product_name': _norm(o.get('product_name')), 'qty': qty,
+                'prev_cost': 0,
+                'split_qty': max(1, int((prod or {}).get('split_qty') or 1)),
+                'costco_no': (_norm((prod or {}).get('product_no')) or _norm(o.get('costco_no'))),
+                'extra': True, 'base_order_no': ono, 'first_dispatch': first.get(ono, ''),
+            })
+    return out
 
 
 def carryover_unsettled(before_date, days=14, exclude=None):
