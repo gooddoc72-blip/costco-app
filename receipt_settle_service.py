@@ -228,7 +228,7 @@ def _auto_cut_overflow(alloc, items, d, keep):
     반환: 뗀 줄 수
     """
     cut = set()
-    for o in _rs.receipt_overflow(items, alloc.get('rows') or []):
+    for o in _rs.receipt_overflow(items, alloc.get('rows') or [], day=d):
         left = int(o.get('units_over') or 0)
         sq = max(1, int(o.get('split_qty') or 1))
         for r in o.get('orders') or []:
@@ -420,7 +420,7 @@ def view(d):
     ok = {tuple(k) for k in alloc.get('_ov_ok') or []}
     flag = {}
     try:
-        for o in _rs.receipt_overflow(items, rows):
+        for o in _rs.receipt_overflow(items, rows, day=d):
             for r in o['orders']:
                 flag[_key(r)] = f"영수증 {o['units_in']} · 주문 {o['units_used']}"
     except Exception:

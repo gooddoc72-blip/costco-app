@@ -1574,7 +1574,7 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
         #   통째로 넘어가 영수증가로 청구됐고, 누구 재고인지는 남지 않았다.
         _ov_keys = {}
         try:
-            for _o in _rs.receipt_overflow(receipt_items, rows):
+            for _o in _rs.receipt_overflow(receipt_items, rows, day=str(d_day)):
                 for _r in _o['orders']:
                     _ov_keys[(_r.get('username'), _r.get('order_no'))] = (
                         f"⚠️ 영수증 {_o['units_in']} · 주문 {_o['units_used']}")
@@ -2191,7 +2191,7 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
         #   위 패널에서 이미 보여 줬지만 접어 두고 지나칠 수 있다. 사지도 않은
         #   물건값이 청구되는 일이라, 버튼 앞에서 한 번 더 세운다.
         try:
-            _ov2 = _rs.receipt_overflow(receipt_items, rows)
+            _ov2 = _rs.receipt_overflow(receipt_items, rows, day=str(d_day))
         except Exception:
             _ov2 = []
         if _ov2:
@@ -3352,7 +3352,7 @@ def _render_overflow_panel(alloc, dmap, receipt_items, d_day,
       📅 아직 안 나갔다/다음날 산다 → 끊어서 이번 정산에서 빼고 다음 날 붙인다
     """
     try:
-        _ov = _rs.receipt_overflow(receipt_items, alloc.get('rows') or [])
+        _ov = _rs.receipt_overflow(receipt_items, alloc.get('rows') or [], day=str(d_day))
     except Exception as _e:
         st.caption(f"수량 대조 실패: {_e}")
         return
@@ -3379,6 +3379,7 @@ def _render_overflow_panel(alloc, dmap, receipt_items, d_day,
             '영수증(팩)': o['qty_receipt'],
             '구입 수량': o['units_in'],
             '주문 수량': o['units_used'],
+            '앞 회차 정산분': o.get('units_saved', 0),
             '모자람': o['units_over'],
             '모자란 금액': o['amount_over'],
         } for o in _ov]), use_container_width=True, hide_index=True,
@@ -3386,7 +3387,10 @@ def _render_overflow_panel(alloc, dmap, receipt_items, d_day,
                            for _k in ('영수증(팩)', '구입 수량', '주문 수량', '모자람',
                                       '모자란 금액')})
         st.caption("수량 단위는 **소분 단위**입니다(1팩을 N개로 나눠 파는 상품은 낱개 기준). "
-                   "재고 출고·온라인몰로 처리한 건은 애초에 세지 않습니다.")
+                   "재고 출고·온라인몰로 처리한 건은 애초에 세지 않습니다. "
+                   "**앞 회차 정산분** = 이 날짜 영수증으로 이미 정산해 둔 수량(배정 청구 포함) — "
+                   "주문 수량에 들어 있지만 이미 확정돼 끊을 수 없으니, 모자란 만큼은 "
+                   "이번 회차 주문에서 끊으세요.")
 
         # 왜 이 숫자가 나왔는지는 계산 규칙을 알아야 읽힌다. 규칙을 아는 도우미를
         # 그 자리에 둔다 — 화면에 떠 있는 값만 넘기므로 조회가 늘지 않는다.

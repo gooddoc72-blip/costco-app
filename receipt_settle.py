@@ -1557,7 +1557,7 @@ def day_wait_breakdown(receipt_items, rows, lots=None, returns=None):
     return res
 
 
-def receipt_overflow(receipt_items, rows):
+def receipt_overflow(receipt_items, rows, day=''):
     """영수증에 산 것보다 **많이 붙은** 품목 — 수량이 안 맞는 지점.
 
     왜 필요한가:
@@ -1589,6 +1589,33 @@ def receipt_overflow(receipt_items, rows):
     """
     _EXCL = ('stock', 'online', 'manual')
     used_by, split_by, rows_by = {}, {}, {}
+    # day를 주면 **이미 정산해 둔 그날 영수증분**도 센다 — 정산은 회차를 나눠 하는데
+    #   지금 화면의 매칭 결과(rows)에는 이번 회차만 있다. 12/11 그릭요거트: 앞 회차에
+    #   더블루샾 20개(배정 청구)를 정산하고 뒤 회차에 33개가 더 붙었는데, 뒤 회차만
+    #   보면 47개 중 33개라 '초과 없음'이었다(실제 53개, 6개 초과).
+    #   저장분은 끊을 수 없으므로 orders(끊을 후보)에는 넣지 않고 수량에만 더한다.
+    saved_by = {}
+    if day:
+        try:
+            import db_settle as _dsx
+            _have = {(_norm(r.get('username')), _norm(r.get('order_no'))) for r in (rows or [])}
+            _c = _dsx._conn(); _dsx.ensure(_c)
+            try:
+                for s in _c.execute(
+                        "SELECT username, order_no, product_no, qty, split_qty, pack FROM settle_item "
+                        "WHERE source IN ('receipt','direct') AND product_no<>'' "
+                        "AND (receipt_date=? OR (COALESCE(receipt_date,'')='' AND settle_date=?))",
+                        (str(day), str(day))):
+                    if (_norm(s['username']), _norm(s['order_no'])) in _have:
+                        continue      # 이번 회차에 다시 붙은 주문 — rows 쪽으로 센다
+                    saved_by.setdefault(_norm(s['product_no']), []).append(dict(s))
+            finally:
+                _c.close()
+        except Exception:
+            saved_by = {}
+    for c, _ss in saved_by.items():
+        for s in _ss:
+            split_by[c] = max(split_by.get(c, 1), int(s.get('split_qty') or 1))
     for r in (rows or []):
         c = _norm(r.get('costco_no'))
         if not c or str(r.get('via') or '') in _EXCL:
@@ -1600,6 +1627,13 @@ def receipt_overflow(receipt_items, rows):
         used_by[c] = int(round(sum(
             int(r.get('qty') or 0) * int(r.get('pack') or 1) * split_by[c]
             / max(1, int(r.get('split_qty') or 1)) for r in _rr)))
+    saved_units = {}
+    for c, _ss in saved_by.items():
+        saved_units[c] = int(round(sum(
+            int(s.get('qty') or 0) * int(s.get('pack') or 1) * split_by.get(c, 1)
+            / max(1, int(s.get('split_qty') or 1)) for s in _ss)))
+        if c in used_by:       # 이번 회차에 붙은 게 없으면 끊을 것도 없다 — 대조 안 함
+            used_by[c] += saved_units[c]
 
     in_by, name_by, price_by, qty_by = {}, {}, {}, {}
     for it in (receipt_items or []):
@@ -1646,7 +1680,7 @@ def receipt_overflow(receipt_items, rows):
             'qty_receipt': int(qty_by.get(c, 0)),
             'units_in': _in, 'units_used': used, 'units_over': over,
             'packs_over': round(over / _sq, 2), 'amount_over': _amt,
-            'orders': _hit,
+            'orders': _hit, 'units_saved': int(saved_units.get(c, 0)),
         })
     out.sort(key=lambda d: -d['amount_over'])
     return out
