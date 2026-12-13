@@ -324,6 +324,54 @@ def existing_dispatch(username, order_nos):
     return out
 
 
+def _combined_ridealong(username, rows, the_date):
+    """합배송 상자에 딸려 다시 찍힌 **이미 보낸 주문** — {주문번호: 먼저 보낸 날짜}.
+
+    고객이 한 주문으로 여러 상품을 사고 일부를 먼저 보내면, 나중 상자의 택배 파일에
+    그 주문 묶음의 상품주문번호가 전부 다시 찍힌다(12/12 김미진: 그릭요거트 1건을
+    보냈는데 12/7·12/8에 이미 보낸 블루베리·페스토 3건까지 12/12 발송으로 기록 →
+    택배비 3건 추가, 정산 화면엔 이미 정산된 주문이라 안 보임).
+    판별(셋 다 맞을 때만 뺀다 — 진짜 재발송은 그대로 기록한다):
+      ① 이 날짜보다 **앞선 날짜**에 발송 기록이 있고
+      ② 그때 송장이 지금 송장과 **다르고**
+      ③ 지금 송장으로 같이 나간 주문 중 **처음 나가는 주문**이 있다(= 다른 물건의 상자에 딸려 옴)
+    """
+    _ons = [str(r.get('order_no') or '') for r in rows if r.get('order_no')]
+    if not (username and _ons):
+        return {}
+    from db import get_user_db
+    prev = {}
+    try:
+        conn = get_user_db(username)
+        try:
+            for i in range(0, len(_ons), 900):
+                part = _ons[i:i + 900]
+                for o, d, t in conn.execute(
+                        "SELECT order_no, dispatched_at, COALESCE(tracking_no,'') FROM dispatch_log "
+                        "WHERE order_no IN (%s) AND substr(dispatched_at,1,10)<?" % ','.join('?' * len(part)),
+                        part + [str(the_date)[:10]]):
+                    prev.setdefault(str(o), []).append((str(d)[:10], _trk_key(t)))
+        finally:
+            conn.close()
+    except Exception:
+        return {}
+    by_trk = {}
+    for r in rows:
+        k = _trk_key(r.get('tracking_no'))
+        if k:
+            by_trk.setdefault(k, []).append(str(r.get('order_no') or ''))
+    out = {}
+    for r in rows:
+        o, k = str(r.get('order_no') or ''), _trk_key(r.get('tracking_no'))
+        if not (o in prev and k):
+            continue
+        if any(pt == k for _, pt in prev[o]):
+            continue                      # 같은 송장 — 날짜만 다른 같은 발송(날짜 옮기기가 다룬다)
+        if any(x != o and x not in prev for x in by_trk.get(k, [])):
+            out[o] = min(d for d, _ in prev[o])
+    return out
+
+
 def _move_wrong_date(username, rows, target_date):
     """같은 주문이 **다른 날짜**에 같은 송장으로 기록돼 있으면 그 행을 지운다.
 
@@ -395,6 +443,12 @@ def save_dispatch(by_user, dispatched_at, platform='upload', skip_existing=True,
             if move_wrong_date:
                 moved += _move_wrong_date(uname, _grp, _d)
             _same = set()
+            _grp_all = _grp
+            _ride = _combined_ridealong(uname, _grp, _d)
+            if _ride:
+                _rows = [r for r in _grp if str(r.get('order_no') or '') not in _ride]
+                skipped += len(_grp) - len(_rows)
+                _grp = _rows
             if skip_existing:
                 _ex = existing_dispatch(uname, [r['order_no'] for r in _grp])
                 _same = {o for o, dd in _ex.items() if str(dd) == str(_d)}
@@ -413,10 +467,11 @@ def save_dispatch(by_user, dispatched_at, platform='upload', skip_existing=True,
                         pass
             # 몇 건인지만 알려 주면 어느 건인지 알 수 없다 — 줄마다 결과를 남긴다
             if detail is not None:
-                for r in _grp:
+                for r in _grp_all:
                     _o = str(r.get('order_no') or '')
                     detail.append({
-                        '결과': ('⏭ 이미 있음' if _o in _same
+                        '결과': (f"⏭ 합배송 — {_ride[_o]}에 이미 발송" if _o in _ride
+                                 else '⏭ 이미 있음' if _o in _same
                                  else ('✅ 저장' if n else '❌ 저장 실패')),
                         '사용자': uname, '발송일': str(_d),
                         '주문번호': '' if _o.startswith('NO-') else _o,
