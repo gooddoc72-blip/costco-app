@@ -861,6 +861,8 @@ def _borrow_merge(owner, pno, pname, nm, by=''):
         _bl = [b for b in get_borrow_lots(owner) if str(b['product_no']) != pno]
     except Exception:
         return
+    if str(pno).startswith('BORROW-'):
+        return      # 1회용 재고로는 옮길 수 없다 — 실제 상품번호 재고를 골라야 한다
     if not _bl:
         st.caption("ℹ️ 이 사람 재고를 '빌려 출고'로 따로 등록해 뺀 기록은 없습니다.")
         return
@@ -894,7 +896,9 @@ def _borrow_merge(owner, pno, pname, nm, by=''):
             _msg = f"✅ {_r['merged']}건 {_r['units']}개 옮김"
             if _r['short']:
                 _msg += " · ❌ 재고 모자라 못 옮김: " + ", ".join(_r['short'])
-            st.session_state['_usb_msg'] = (not _r['short'], _msg)
+            if _r['skipped'] and not _r['merged']:
+                _msg += " · ❌ 못 옮김(" + ", ".join(_r['skipped']) + ")"
+            st.session_state['_usb_msg'] = (bool(_r['merged']) and not _r['short'], _msg)
             st.rerun()
 
 
