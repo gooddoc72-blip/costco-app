@@ -677,6 +677,39 @@ def _admin_stock(USERNAME=''):
     else:
         import pandas as pd
         _nm3 = _name_map()
+        # 🔍 상품별 재고 검색 — 전체 표에 모든 사람 재고가 섞여 있어 '이 상품 지금
+        #   누가 몇 개 갖고 있나'를 찾으려면 표를 끝까지 훑어야 했다(12/13)
+        _q = st.text_input("🔍 상품별 재고 검색", key="inv_all_q",
+                           placeholder="상품명 일부 또는 코스트코 상품번호 (띄어쓰기로 여러 단어)")
+        _toks = [t.lower() for t in str(_q or '').split() if t.strip()]
+        _all_rows = rows
+        if _toks:
+            rows = [r for r in rows
+                    if all(t in (str(r['product_name'] or '') + ' ' + str(r['product_no'] or '')).lower()
+                           for t in _toks)]
+            if not rows:
+                st.warning(f"'{_q}'에 맞는 재고가 없습니다.")
+            else:
+                _by = {}
+                for r in rows:
+                    _k = str(r['product_no'] or '') or str(r['product_name'] or '')
+                    g = _by.setdefault(_k, {'name': str(r['product_name'] or ''), 'left': 0,
+                                            'amt': 0, 'own': []})
+                    _ql = int(r['qty_left'] or 0)
+                    g['left'] += _ql
+                    g['amt'] += int(r.get('unit_cost') or 0) * _ql
+                    if _ql:
+                        g['own'].append(f"{_nm3.get(r['owner'], r['owner'])} {_ql}개")
+                st.markdown(f"**검색 결과 — 상품 {len(_by)}종 · 잔여 합계 "
+                            f"{sum(g['left'] for g in _by.values()):,}개**")
+                st.dataframe(pd.DataFrame([{
+                    "상품번호": k if k != g['name'] else '', "상품명": g['name'],
+                    "잔여 합계(개)": g['left'], "재고금액": g['amt'],
+                    "보유자별": ' · '.join(g['own']) or '—',
+                } for k, g in sorted(_by.items(), key=lambda x: -x[1]['left'])]),
+                    use_container_width=True, hide_index=True,
+                    column_config={"재고금액": st.column_config.NumberColumn("재고금액", format='%d')})
+                st.caption("아래 표는 검색에 맞는 행만 보여 줍니다(보유자별 상세).")
         df = pd.DataFrame([{
             "상품번호": r['product_no'], "상품명": r['product_name'],
             "보유자": _nm3.get(r['owner'], r['owner']),
@@ -692,6 +725,7 @@ def _admin_stock(USERNAME=''):
                                     for _k in ("정가", "구입가", "할인", "재고금액")})
         st.caption("정가는 할인 전 영수증 단가, 구입가는 실제 지불 단가입니다 "
                    "(판매 1개 기준). 이 기능 이전 입고분은 정가가 0입니다.")
+        rows = _all_rows          # 반품·고치기는 검색과 무관하게 전체 재고로
         _stock_store_return(rows)
 
     _admin_self_purchase_view()
