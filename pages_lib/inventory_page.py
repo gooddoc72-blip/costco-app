@@ -852,7 +852,7 @@ def _user_stock_board(rows, USERNAME=''):
             st.rerun()
 
 
-def _borrow_merge(owner, pno, pname, nm, by=''):
+def _borrow_merge(owner, pno, pname, nm, by='', agg=None):
     """'장부에 재고 없음'으로 빌려 출고돼 따로 등록된 입고분 — 이 재고에서 뺀 것으로 옮긴다."""
     import pandas as pd
     try:
@@ -862,7 +862,23 @@ def _borrow_merge(owner, pno, pname, nm, by=''):
     except Exception:
         return
     if str(pno).startswith('BORROW-'):
-        return      # 1회용 재고로는 옮길 수 없다 — 실제 상품번호 재고를 골라야 한다
+        # 1회용 재고로는 옮길 수 없다 — 옮길 실제 재고를 여기서 고르게 한다
+        _real = [k for k in (agg or {}) if not str(k).startswith('BORROW-')]
+        if not _real:
+            return
+        try:
+            _bm, _ = _rs.best_name_match(pname, [{'_pn': k, 'name': agg[k]['name']} for k in _real])
+        except Exception:
+            _bm = None
+        _ix = _real.index(_bm['_pn']) if _bm else 0
+        st.warning("지금 고른 것은 1회용(BORROW) 재고라 여기로는 옮길 수 없습니다. "
+                   "아래에서 **옮길 실제 재고**를 고르세요.")
+        pno = st.selectbox("옮길 실제 재고", _real, index=_ix, key=f"bm_tgt_{owner}",
+                           format_func=lambda k: f"{agg[k]['name'][:30]} ({k}) · 남은 {agg[k]['left']}개")
+        pname = agg[pno]['name']
+        _bl = [b for b in _bl if str(b['product_no']) != pno]
+        if not _bl:
+            return
     if not _bl:
         st.caption("ℹ️ 이 사람 재고를 '빌려 출고'로 따로 등록해 뺀 기록은 없습니다.")
         return
@@ -928,7 +944,7 @@ def _stock_usage(owner, keys, agg, nm, by=''):
     _gap = _in - _out - _left
     st.markdown(f"입고 **{_in}개** − 사용 **{_out}개** = **{_in - _out}개** · 장부 남은 수량 **{_left}개**"
                 + (f" · ⚠️ 차이 {_gap:+d}개(예전 방식 차감 등 기록 없는 변동)" if _gap else " · ✅ 맞음"))
-    _borrow_merge(owner, _pick, agg[_pick]['name'], nm, by)
+    _borrow_merge(owner, _pick, agg[_pick]['name'], nm, by, agg)
     st.caption("📥 입고")
     st.dataframe(pd.DataFrame([{
         '입고ID': l['id'], '입고일': str(l.get('received_at') or '')[:10],
