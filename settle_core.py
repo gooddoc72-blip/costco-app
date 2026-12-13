@@ -189,6 +189,7 @@ def finalize(settle_date, alloc_rows, created_by='', with_fees=False,
     """
     import receipt_settle as _rs
 
+    resolve_owner_stock(alloc_rows)
     rows, dropped = to_ledger_rows(alloc_rows, settle_date)
 
     # 각 사용자 주문의 구입가(cost_price)에 영수증 실단가를 반영 — 수익계산이 본다
@@ -287,8 +288,18 @@ def credit_stock_owners(alloc_rows, settle_date, by=''):
         _memo = (f"재고 판매 적립 · {str(r.get('product_name') or '')[:30]} "
                  f"{_i(r.get('qty')) or 1}개 · 판매자 {_u} · {settle_date} 정산")
         try:
-            if _dep.stock_credit(_ow, _amt, _ono, _memo, settle_date=str(settle_date), by=by):
+            _new = _dep.stock_credit(_ow, _amt, _ono, _memo, settle_date=str(settle_date), by=by)
+            if _new:
                 n += 1
+            else:
+                # 이미 적립된 주문(다시 정산) — 새로 생긴 차감도 정산완료로 닫는다
+                #   (안 닫으면 같은 주문이 정산 장부에 '줄 돈'으로 또 뜬다)
+                _dc = _dep._conn()
+                try:
+                    _new = _dep._stock_credit_net(_dc, _ow, _ono) > 0
+                finally:
+                    _dc.close()
+            if _new:
                 _c = _iconn()
                 _c.execute("UPDATE inventory_moves SET settle_status='SETTLED', settled_at=? "
                            "WHERE order_no=? AND owner=? AND is_cross=1 AND settle_status='PENDING'",
@@ -318,6 +329,51 @@ def _units_of(username, product_no, product_name, qty):
 BORROW_LOT_MEMO = '빌려 출고 때 등록'
 
 
+def resolve_owner_stock(rows):
+    """보유자를 지정한 재고 출고 행 — 그 사람 실제 재고가 있으면 그 번호로 붙이고(빌림 행은
+    보통 재고 출고 행으로 바꾼다), 예전에 1회용 빌려 출고 재고에서 뺀 기록이 있으면 지운다.
+    그래야 다시 정산할 때 실제 재고에서 빠진다(12/11 정의정 그릭요거트 8건). 반환: 바꾼 행 수."""
+    n = 0
+    for r in (rows or []):
+        _lo = str(r.get('loan_owner') or '').strip()
+        _so = str(r.get('stock_owner') or '').strip()
+        _ow = _lo or _so
+        if not _ow or not str(r.get('order_no') or '').strip():
+            continue
+        if not _lo and _owner_has_pn(_ow, r.get('costco_no')):
+            continue        # 보통 재고 출고 행 — 번호가 그 사람 재고 번호면 그대로 둔다
+        _real = _owner_real_pn(_ow, r)
+        if not _real:
+            continue
+        r['costco_no'] = _real
+        r['stock_owner'] = _ow
+        r['loan_owner'] = ''
+        try:
+            from db_inventory import drop_loan_moves
+            drop_loan_moves(_ow, str(r.get('order_no')), note=_real)
+        except Exception:
+            pass
+        n += 1
+    return n
+
+
+def _owner_has_pn(owner, pn):
+    """보유자에게 이 번호의 입고분(다 쓴 것 포함, 1회용 빌려 출고 재고 제외)이 있나."""
+    pn = str(pn or '').strip()
+    if not pn or pn.startswith('BORROW-'):
+        return False
+    try:
+        import db_inventory as _inv
+        c = _inv._conn()
+        try:
+            return bool(c.execute(
+                "SELECT 1 FROM inventory_lots WHERE owner=? AND product_no=? AND status='ACTIVE' "
+                "AND COALESCE(memo,'') NOT LIKE ? LIMIT 1",
+                (str(owner), pn, '%' + BORROW_LOT_MEMO + '%')).fetchone())
+        finally:
+            c.close()
+    except Exception:
+        return True
 def _owner_real_pn(owner, r):
     """보유자의 남은 실제 재고 중 이 행이 쓸 상품번호 — 행 번호가 그 사람 재고에 있으면 그 번호,
     없으면 상품명으로 찾는다. 못 찾으면 ''."""
@@ -393,11 +449,7 @@ def commit_borrow(settle_date, rows, by=''):
         # 빌려준 사람 재고가 실제로 장부에 있으면(번호가 달랐거나 비어 못 찾았을 뿐) 1회용
         #   재고를 새로 만들지 않고 그 재고에서 뺀다 — 12/11 정의정 그릭요거트 8건이
         #   BORROW 재고로 등록돼 실제 재고(599369)가 줄지 않았다.
-        _real = _owner_real_pn(_lo, r)
-        if _real:
-            r['costco_no'] = _real
-            r['stock_owner'] = _lo
-            r['loan_owner'] = ''
+        if resolve_owner_stock([r]):
             continue
         # 장부에 없던 물건 — 빌려준 사람 재고로 먼저 등록. 번호를 모르면 이 주문 전용 번호로
         _pno = str(r.get('costco_no') or '').strip() or f"BORROW-{r.get('order_no')}"

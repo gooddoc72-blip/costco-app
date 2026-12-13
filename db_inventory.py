@@ -861,13 +861,41 @@ def get_borrow_lots(owner: str) -> list:
     conn = _conn()
     _ensure_tables(conn)
     lots = [dict(r) for r in conn.execute(
-        "SELECT * FROM inventory_lots WHERE owner=? AND status IN ('ACTIVE','LOAN') AND COALESCE(qty_left,0)=0 AND (memo LIKE ? OR product_no LIKE 'BORROW-%') AND EXISTS (SELECT 1 FROM inventory_moves mv WHERE mv.lot_id=inventory_lots.id) "
+        "SELECT * FROM inventory_lots WHERE owner=? AND status IN ('ACTIVE','LOAN') AND COALESCE(qty_left,0)=0 AND (memo LIKE ? OR product_no LIKE 'BORROW-%' OR status='LOAN') AND EXISTS (SELECT 1 FROM inventory_moves mv WHERE mv.lot_id=inventory_lots.id) "
         "ORDER BY received_at, id", (str(owner), '%' + BORROW_MEMO + '%')).fetchall()]
     for l in lots:
         l['moves'] = [dict(r) for r in conn.execute(
             "SELECT * FROM inventory_moves WHERE lot_id=? ORDER BY id", (l['id'],)).fetchall()]
     conn.close()
     return lots
+
+
+def drop_loan_moves(owner: str, order_no: str, note: str = '') -> int:
+    """이 주문이 보유자의 1회용 빌려 출고 재고(LOAN·'빌려 출고 때 등록', 남은 0)에서 빠진 기록을
+    지우고 그 재고를 MERGED로 닫는다 — 같은 주문을 실제 재고에서 다시 빼기 전에 부른다
+    (차감은 주문번호로 한 번만이라 남겨 두면 실제 재고에서 안 빠진다). 반환: 지운 기록 수."""
+    owner, order_no = str(owner or '').strip(), str(order_no or '').strip()
+    if not owner or not order_no:
+        return 0
+    conn = _conn()
+    _ensure_tables(conn)
+    n = 0
+    try:
+        rows = conn.execute(
+            "SELECT m.id mid, l.id lid, l.memo FROM inventory_moves m JOIN inventory_lots l ON l.id=m.lot_id "
+            "WHERE m.order_no=? AND l.owner=? AND COALESCE(l.qty_left,0)=0 "
+            "AND l.status IN ('ACTIVE','LOAN') AND (l.status='LOAN' OR l.memo LIKE ?)",
+            (order_no, owner, '%' + BORROW_MEMO + '%')).fetchall()
+        for r in rows:
+            conn.execute("DELETE FROM inventory_moves WHERE id=?", (r['mid'],))
+            if not conn.execute("SELECT 1 FROM inventory_moves WHERE lot_id=?", (r['lid'],)).fetchone():
+                conn.execute("UPDATE inventory_lots SET status='MERGED', memo=? WHERE id=?",
+                             (f"{r['memo'] or ''} → 실제 재고에서 다시 차감 {note}".strip(), r['lid']))
+            n += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return n
 
 
 def merge_borrow_lots(owner: str, product_no: str, lot_ids: list, by: str = '') -> dict:
@@ -891,7 +919,7 @@ def merge_borrow_lots(owner: str, product_no: str, lot_ids: list, by: str = '') 
     try:
         for lid in [int(x) for x in (lot_ids or [])]:
             bl = conn.execute("SELECT * FROM inventory_lots WHERE id=? AND owner=? AND "
-                              "status IN ('ACTIVE','LOAN') AND COALESCE(qty_left,0)=0 AND (memo LIKE ? OR product_no LIKE 'BORROW-%') AND EXISTS (SELECT 1 FROM inventory_moves mv WHERE mv.lot_id=inventory_lots.id)",
+                              "status IN ('ACTIVE','LOAN') AND COALESCE(qty_left,0)=0 AND (memo LIKE ? OR product_no LIKE 'BORROW-%' OR status='LOAN') AND EXISTS (SELECT 1 FROM inventory_moves mv WHERE mv.lot_id=inventory_lots.id)",
                               (lid, owner, '%' + BORROW_MEMO + '%')).fetchone()
             if not bl or str(bl['product_no']) == product_no:
                 out['skipped'].append(str(lid))
