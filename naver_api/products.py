@@ -1624,6 +1624,13 @@ def _put_origin(client_id, client_secret, headers, pno, put_body):
     op = put_body.get('originProduct') or {}
     da = op.setdefault('detailAttribute', {})
     _sc = str(((da.get('sellerCodeInfo') or {}).get('sellerManagementCode')) or '').strip()
+    if not _sc:
+        # 센터에서 직접 올린 상품은 판매자코드가 비어 있다 — 네이버↔코스트코 매칭표로 찾는다
+        try:
+            from db_products import get_shared_naver_costco_map
+            _sc = str(get_shared_naver_costco_map().get(str(pno)) or '').strip()
+        except Exception:
+            _sc = ''
     _nums = _chemical_cert_numbers({'costco_no': _sc}) if _sc else []
     if not _nums:
         return _PutResp(r, "판매자코드(코스트코 번호 %s)의 표시사항에서 생활화학 신고번호를 찾지 못했습니다 "
