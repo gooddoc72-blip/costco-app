@@ -45,6 +45,7 @@ export interface CoupangResult {
 export interface Delivery {
   ship_cost: number; fee_type: string; base_fee: number; repeat_quantity: number;
   free_conditional_amount: number; return_fee: number; exchange_fee: number; company: string;
+  jeju_fee: number; island_fee: number;
 }
 export type Benefits = Record<string, number>;
 export interface NregPresets {

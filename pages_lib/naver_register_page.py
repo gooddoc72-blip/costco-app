@@ -140,7 +140,11 @@ def _delivery_label(d):
                                           format(d['free_conditional_amount'], ','))
     else:
         _lbl += " %s원" % format(d['base_fee'], ',')
-    return "%s · %s" % (_lbl, naver_api.DELIVERY_COMPANIES.get(d['company'], d['company']))
+    _area = ""
+    if d.get('jeju_fee') or d.get('island_fee'):
+        _area = " · 제주 +%s / 도서산간 +%s" % (format(int(d.get('jeju_fee') or 0), ','),
+                                            format(int(d.get('island_fee') or 0), ','))
+    return "%s · %s%s" % (_lbl, naver_api.DELIVERY_COMPANIES.get(d['company'], d['company']), _area)
 
 
 def _render_benefit_box(USERNAME, kp="phbn"):
@@ -231,11 +235,18 @@ def _render_photo_delivery(USERNAME, kp="phdv"):
         _exchange_fee = _e2.number_input("교환 배송비", min_value=0, max_value=50000, step=500,
                                          value=int(_saved['exchange_fee']), key=f"{kp}_exc")
 
+        _a1, _a2 = st.columns(2)
+        _jeju_fee = _a1.number_input("제주 추가 배송비", min_value=0, max_value=50000, step=500,
+                                     value=int(_saved['jeju_fee']), key=f"{kp}_jeju")
+        _island_fee = _a2.number_input("제주 외 도서산간 추가 배송비", min_value=0, max_value=50000,
+                                       step=500, value=int(_saved['island_fee']), key=f"{kp}_island")
+
         _new = naver_api.merge_delivery({
             'ship_cost': int(_ship_cost), 'fee_type': _ft, 'base_fee': int(_base_fee),
             'repeat_quantity': int(_repeat_qty), 'free_conditional_amount': int(_free_amt),
             'return_fee': int(_return_fee), 'exchange_fee': int(_exchange_fee),
             'company': _comp,
+            'jeju_fee': int(_jeju_fee), 'island_fee': int(_island_fee),
         })
         if _ft == 'FREE':
             st.warning("⚠️ 무료배송입니다 — 판매가에 택배비가 포함돼 있지 않으면 "

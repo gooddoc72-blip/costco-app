@@ -261,11 +261,22 @@ def _render_delivery_section(USERNAME):
             "교환 배송비", min_value=0, max_value=50000, step=500,
             value=int(_cur['exchange_fee']), key="dv_exc")
 
+        _a1, _a2 = st.columns(2)
+        _jeju_fee = _a1.number_input(
+            "제주 추가 배송비", min_value=0, max_value=50000, step=500,
+            value=int(_cur['jeju_fee']), key="dv_jeju",
+            help="제주 주문에 추가로 받는 배송비. 0이면 받지 않습니다.")
+        _island_fee = _a2.number_input(
+            "제주 외 도서산간 추가 배송비", min_value=0, max_value=50000, step=500,
+            value=int(_cur['island_fee']), key="dv_island",
+            help="울릉도 등 제주 외 도서산간 주문에 추가로 받는 배송비. 0이면 받지 않습니다.")
+
         _new = {'ship_cost': int(_ship_cost), 'fee_type': _fee_type,
                 'base_fee': int(_base_fee), 'repeat_quantity': int(_repeat_qty),
                 'free_conditional_amount': int(_free_amt),
                 'return_fee': int(_return_fee),
-                'exchange_fee': int(_exchange_fee), 'company': _comp}
+                'exchange_fee': int(_exchange_fee), 'company': _comp,
+                'jeju_fee': int(_jeju_fee), 'island_fee': int(_island_fee)}
 
         if _fee_type == 'FREE' and int(_ship_cost) == 0:
             st.warning("⚠️ 무료배송인데 택배비가 0입니다 — 배송비를 회수하지 못해 "

@@ -549,6 +549,10 @@ function DeliveryBox({ ps, d, onChange }: { ps: NregPresets; d: Delivery; onChan
           <Field label="반품 배송비"><input value={d.return_fee} inputMode="numeric" className={inp} onChange={e => set({ return_fee: numIn(e.target.value) })} /></Field>
           <Field label="교환 배송비"><input value={d.exchange_fee} inputMode="numeric" className={inp} onChange={e => set({ exchange_fee: numIn(e.target.value) })} /></Field>
         </div>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="제주 추가 배송비" hint="0이면 안 받음"><input value={d.jeju_fee ?? 0} inputMode="numeric" className={inp} onChange={e => set({ jeju_fee: numIn(e.target.value) })} /></Field>
+          <Field label="도서산간 추가 배송비" hint="제주 외 · 0이면 안 받음"><input value={d.island_fee ?? 0} inputMode="numeric" className={inp} onChange={e => set({ island_fee: numIn(e.target.value) })} /></Field>
+        </div>
         {d.fee_type === 'FREE' && <div className="text-xs text-amber-700">⚠️ 무료배송입니다 — 판매가에 택배비가 들어 있지 않으면 판매 건마다 택배비만큼 손해입니다.</div>}
         {d.fee_type !== 'FREE' && d.base_fee < 10 && <div className="text-xs text-red-600">구매자 부담 배송비는 10원 이상이어야 합니다.</div>}
         <button onClick={save} disabled={saving} className="text-xs border rounded px-2 py-1 disabled:opacity-40">💾 이 설정을 기본 배송 설정으로 저장</button>

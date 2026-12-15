@@ -419,12 +419,20 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     _ag_exchange = _ag_f4.number_input(
                         "교환 배송비", min_value=0, max_value=50000, step=500,
                         value=int(_ag_dv['exchange_fee']), key="ag_dv_exchange")
+                    _ag_f5, _ag_f6 = st.columns(2)
+                    _ag_jeju = _ag_f5.number_input(
+                        "제주 추가 배송비", min_value=0, max_value=50000, step=500,
+                        value=int(_ag_dv['jeju_fee']), key="ag_dv_jeju")
+                    _ag_island = _ag_f6.number_input(
+                        "제주 외 도서산간 추가 배송비", min_value=0, max_value=50000,
+                        step=500, value=int(_ag_dv['island_fee']), key="ag_dv_island")
                     _ag_new_delivery = {
                         'ship_cost': int(_ag_ship_cost), 'fee_type': _ag_fee_type,
                         'base_fee': int(_ag_base_fee), 'repeat_quantity': int(_ag_repeat),
                         'free_conditional_amount': int(_ag_free_amt),
                         'return_fee': int(_ag_return), 'exchange_fee': int(_ag_exchange),
                         'company': _ag_comp,
+                        'jeju_fee': int(_ag_jeju), 'island_fee': int(_ag_island),
                     }
                     if _ag_fee_type == 'FREE' and int(_ag_ship_cost) == 0:
                         st.warning("무료배송이며 판매가에도 택배비가 포함되지 않습니다.")

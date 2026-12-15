@@ -1017,6 +1017,19 @@ def register_product(client_id, client_secret, product_info):
 
     try:
         _res, _err = _do_post(payload)
+        # 제주·도서산간 추가 배송비 형식을 네이버가 거부하면 그것만 빼고 1회 재시도 —
+        #   추가 배송비 때문에 등록 자체가 막히면 안 된다.
+        _dfee = (payload.get("originProduct", {}).get("deliveryInfo") or {}).get("deliveryFee") or {}
+        if _err and _dfee.get("deliveryFeeByArea") and _is_area_error(_err):
+            _area_err = _err
+            _dfee.pop("deliveryFeeByArea", None)
+            _res, _err = _do_post(payload)
+            if not _err:
+                _res = dict(_res or {})
+                _res["warning"] = ("제주·도서산간 추가 배송비는 네이버가 받지 않아 빼고 등록했습니다("
+                                   + str(_area_err)[:120] + ")"
+                                   + (" · " + _res["warning"] if _res.get("warning") else ""))
+                return _res, None
         _chem_nos = []
         # ── 생활화학제품(세제 등) — 표시사항의 신고번호로 인증정보를 넣어 재시도 ──
         #   세제는 실제 인증 대상이라 '인증대상 아님'으로 우회하면 안 된다(거짓 신고).
@@ -1843,6 +1856,10 @@ DELIVERY_DEFAULTS = {
     'return_fee': 5000,
     'exchange_fee': 5000,
     'company': 'CJGLS',
+    # 지역별 추가 배송비(12/15) — 제주 / 제주 외 도서산간. 0이면 안 받는다.
+    #   네이버 deliveryFee.deliveryFeeByArea 로 나간다(build_area_fee).
+    'jeju_fee': 3000,
+    'island_fee': 5000,
 }
 
 DELIVERY_LABELS = {
@@ -1854,6 +1871,8 @@ DELIVERY_LABELS = {
     'return_fee':              '반품 배송비',
     'exchange_fee':            '교환 배송비',
     'company':                 '택배사',
+    'jeju_fee':                '제주 추가 배송비',
+    'island_fee':              '제주 외 도서산간 추가 배송비',
 }
 
 # 네이버 커머스 API 택배사 코드 (자주 쓰는 것만)
@@ -1871,7 +1890,8 @@ def merge_delivery(preset):
         if _k in out and _v not in (None, ''):
             out[_k] = _v
     for _k in ('ship_cost', 'base_fee', 'repeat_quantity',
-               'free_conditional_amount', 'return_fee', 'exchange_fee'):
+               'free_conditional_amount', 'return_fee', 'exchange_fee',
+               'jeju_fee', 'island_fee'):
         try:
             out[_k] = max(0, int(out[_k] or 0))
         except (TypeError, ValueError):
@@ -1905,6 +1925,24 @@ def build_delivery_fee(d):
     return _fee
 
 
+def build_area_fee(d):
+    """제주·도서산간 추가 배송비 → deliveryFeeByArea. 둘 다 0이면 None.
+    금액이 같으면 2권역(내륙 / 제주 및 도서산간), 다르면 3권역
+    (내륙 / 제주 / 제주 외 도서산간)으로 보낸다."""
+    _j, _i = int(d.get('jeju_fee') or 0), int(d.get('island_fee') or 0)
+    if _j <= 0 and _i <= 0:
+        return None
+    if _j == _i:
+        return {"deliveryAreaType": "AREA_2", "area2extraFee": _j}
+    return {"deliveryAreaType": "AREA_3", "area2extraFee": _j, "area3extraFee": _i}
+
+
+def _is_area_error(err):
+    _e = str(err or '')
+    return any(_k in _e for _k in ('deliveryFeeByArea', 'area2extraFee', 'area3extraFee',
+                                   'deliveryAreaType', '권역', '도서산간', '지역별'))
+
+
 def _build_delivery_info(product_info, fee_type, shipping_fee):
     """등록 payload의 deliveryInfo. delivery 프리셋이 있으면 반영한다.
     프리셋이 없으면 예전처럼 shipping_fee로 무료/유료만 판단한다(무회귀)."""
@@ -1917,6 +1955,9 @@ def _build_delivery_info(product_info, fee_type, shipping_fee):
                 "deliveryFeePayType": "PREPAID"}
     else:
         _fee = {"deliveryFeeType": "FREE", "baseFee": 0}
+    _area = build_area_fee(_d)
+    if _area:
+        _fee["deliveryFeeByArea"] = _area
     return {
         "deliveryType": "DELIVERY",
         "deliveryAttributeType": "NORMAL",
