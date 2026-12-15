@@ -764,8 +764,22 @@ def search_order_history(username, keyword='', product_name='', date_from='', da
     params = []
     if keyword:
         q = f'%{keyword}%'
-        query += " AND (recipient LIKE ? OR buyer LIKE ? OR order_no LIKE ? OR order_group_no LIKE ?)"
+        _cond = "recipient LIKE ? OR buyer LIKE ? OR order_no LIKE ? OR order_group_no LIKE ?"
         params.extend([q, q, q, q])
+        # 송장번호(12/15) — 하이픈·공백 무시. 주문의 송장 + 발송 기록(dispatch_log)의 송장
+        _tn = ''.join(ch for ch in str(keyword) if ch.isdigit())
+        if len(_tn) >= 6:
+            _tq = f'%{_tn}%'
+            _cond += (" OR REPLACE(REPLACE(COALESCE(tracking_no,''),'-',''),' ','') LIKE ?")
+            params.append(_tq)
+            try:
+                conn.execute("SELECT 1 FROM dispatch_log LIMIT 1")
+                _cond += (" OR order_no IN (SELECT order_no FROM dispatch_log WHERE"
+                          " REPLACE(REPLACE(COALESCE(tracking_no,''),'-',''),' ','') LIKE ?)")
+                params.append(_tq)
+            except Exception:
+                pass
+        query += " AND (" + _cond + ")"
     if product_name:
         query += " AND product_name LIKE ?"
         params.append(f'%{product_name}%')
