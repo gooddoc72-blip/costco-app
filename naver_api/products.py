@@ -1589,6 +1589,68 @@ def _sanitize_for_put(d: dict) -> dict:
 
 
 
+class _PutResp:
+    """_put_origin가 돌려주는 응답 — requests 응답처럼 쓰되 안내 문구를 덧붙일 수 있다."""
+    def __init__(self, resp, note=''):
+        self._r, self.status_code, self._note = resp, resp.status_code, note
+
+    def json(self):
+        j = self._r.json()
+        if self._note and isinstance(j, dict):
+            j = dict(j)
+            j['message'] = (str(j.get('message') or '') + ' · ' + self._note).strip(' ·')
+        return j
+
+    @property
+    def text(self):
+        return self._r.text + ((' · ' + self._note) if self._note else '')
+
+
+def _put_origin(client_id, client_secret, headers, pno, put_body):
+    """기존 상품 PUT. 인증정보가 없어 거부되면(세제 등 생활화학 인증 대상 카테고리)
+    코스트코 표시사항의 신고번호로 인증정보를 채워 다시 보낸다(12/15).
+
+    왜: 상품명·가격·태그만 고쳐도 네이버는 상품 전체를 다시 검증한다. 인증정보 없이
+    등록돼 있던 세제류는 무엇을 고치든 '생활화학/살생물제 인증 종류를 선택' 400이 났다.
+    생활화학은 실제 인증 대상이라 '대상 아님'으로 우회하지 않는다(등록 경로와 같은 원칙).
+    """
+    url = f"https://api.commerce.naver.com/external/v2/products/origin-products/{pno}"
+    r = requests.put(url, headers=headers, json=put_body, timeout=20)
+    if r.status_code == 200:
+        return r
+    _err = _format_naver_err(r)
+    if not _is_cert_error(_err):
+        return r
+    op = put_body.get('originProduct') or {}
+    da = op.setdefault('detailAttribute', {})
+    _sc = str(((da.get('sellerCodeInfo') or {}).get('sellerManagementCode')) or '').strip()
+    _nums = _chemical_cert_numbers({'costco_no': _sc}) if _sc else []
+    if not _nums:
+        return _PutResp(r, "판매자코드(코스트코 번호 %s)의 표시사항에서 생활화학 신고번호를 찾지 못했습니다 "
+                           "— 스마트스토어센터에서 이 상품의 인증정보를 한 번 입력하면 이후 수정이 됩니다"
+                        % (_sc or '없음'))
+    _ids = get_chemical_cert_ids(client_id, client_secret, op.get('leafCategoryId'))
+    for _ci in _ids[:3]:
+        da['productCertificationInfos'] = [{
+            "certificationInfoId": _ci,
+            "certificationKindType": "CHEMICAL_CERTIFICATION",
+            "name": "생활화학제품 신고",
+            "certificationNumber": _n,
+            "certificationMark": False,
+        } for _n in _nums[:5]]
+        da['certificationTargetExcludeContent'] = dict(
+            (da.get('certificationTargetExcludeContent') or {}),
+            chemicalCertifiedProductExclusionYn=False)
+        r2 = requests.put(url, headers=headers, json=put_body, timeout=20)
+        if r2.status_code == 200:
+            return r2
+        r = r2
+    return _PutResp(r, "표시사항 신고번호(%s)로 인증정보를 넣어 봤지만 거부됐습니다"
+                    % ", ".join(_nums[:3]) if _ids else
+                    "신고번호(%s)는 찾았지만 이 카테고리의 생활화학 인증유형을 조회하지 못했습니다"
+                    % ", ".join(_nums[:3]))
+
+
 def resolve_origin_product_no(client_id, client_secret, channel_product_no):
     """channelProductNo(스토어 노출 상품번호)로 originProductNo(원상품번호)를 찾는다.
     가격수정 API는 originProductNo만 받으므로, 저장된 번호가 채널번호일 때 변환용.
@@ -1702,9 +1764,7 @@ def update_product_price(client_id, client_secret, origin_product_no, new_price,
         if smartstore:
             put_body["smartstoreChannelProduct"] = _sanitize_for_put(dict(smartstore))
 
-        put_resp = requests.put(
-            f"https://api.commerce.naver.com/external/v2/products/origin-products/{pno}",
-            headers=headers, json=put_body, timeout=20)
+        put_resp = _put_origin(client_id, client_secret, headers, pno, put_body)
         if put_resp.status_code == 200:
             return True, None, pno
         return False, f"판매가 수정 실패({put_resp.status_code}: {_format_naver_err(put_resp)})", None
@@ -1796,9 +1856,7 @@ def update_product_name(client_id, client_secret, product_no, new_name):
         if smartstore:
             put_body["smartstoreChannelProduct"] = _sanitize_for_put(dict(smartstore))
 
-        put_resp = requests.put(
-            f"https://api.commerce.naver.com/external/v2/products/origin-products/{pno}",
-            headers=headers, json=put_body, timeout=20)
+        put_resp = _put_origin(client_id, client_secret, headers, pno, put_body)
         if put_resp.status_code == 200:
             return True, None, pno
         return False, f"상품명 수정 실패({put_resp.status_code}: {_format_naver_err(put_resp)})", None
@@ -2060,9 +2118,7 @@ def update_product_benefits(client_id, client_secret, product_no, benefits):
         if smartstore:
             put_body["smartstoreChannelProduct"] = _sanitize_for_put(dict(smartstore))
 
-        put_resp = requests.put(
-            f"https://api.commerce.naver.com/external/v2/products/origin-products/{pno}",
-            headers=headers, json=put_body, timeout=20)
+        put_resp = _put_origin(client_id, client_secret, headers, pno, put_body)
         if put_resp.status_code == 200:
             return True, None, pno
         return False, f"혜택 수정 실패({put_resp.status_code}: {_format_naver_err(put_resp)})", None
@@ -2149,9 +2205,7 @@ def update_product_tags(client_id, client_secret, product_no, tags):
         if smartstore:
             put_body["smartstoreChannelProduct"] = _sanitize_for_put(dict(smartstore))
 
-        put_resp = requests.put(
-            f"https://api.commerce.naver.com/external/v2/products/origin-products/{pno}",
-            headers=headers, json=put_body, timeout=20)
+        put_resp = _put_origin(client_id, client_secret, headers, pno, put_body)
         if put_resp.status_code == 200:
             return True, None, pno
         return False, f"태그 수정 실패({put_resp.status_code}: {_format_naver_err(put_resp)})", None
@@ -2323,9 +2377,7 @@ def update_product_full(client_id, client_secret, product_no, updates):
         if smartstore:
             put_body["smartstoreChannelProduct"] = _sanitize_for_put(dict(smartstore))
 
-        put_resp = requests.put(
-            f"https://api.commerce.naver.com/external/v2/products/origin-products/{pno}",
-            headers=headers, json=put_body, timeout=20)
+        put_resp = _put_origin(client_id, client_secret, headers, pno, put_body)
         if put_resp.status_code == 200:
             return True, None, pno
         return False, f"상품 수정 실패({put_resp.status_code}: {_format_naver_err(put_resp)})", None
