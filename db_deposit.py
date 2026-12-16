@@ -31,6 +31,7 @@
   (username, settle_date) 부분 유니크 인덱스가 kind='spend'에만 걸려 있다.
   두 번 눌러도 두 번 빠지지 않고, 되돌린 뒤에는 다시 차감할 수 있다.
 """
+import re
 import sqlite3
 from datetime import datetime
 
@@ -491,6 +492,78 @@ def stock_credit(owner, amount, order_no, memo, settle_date='', by=''):
                       memo=f"{str(memo or '').strip()} [주문 {order_no}]", by=by)
         conn.commit()
         return _id
+    finally:
+        conn.close()
+
+
+def stock_credit_orders(owner):
+    """보유자 한 사람의 재고 판매 적립을 주문별로 묶는다 — 바로잡기 화면용.
+
+    반환: [{'order_no','net','rows','last_date','memo','billed'}] — billed는 그 주문을
+    다른 사용자에게 청구한 정산 금액 합(없으면 None). 참고용일 뿐 자동으로 맞추지 않는다
+    (영수증+재고로 나눈 줄은 청구액에 영수증 몫이 섞여 있다).
+    """
+    conn = _conn()
+    ensure(conn)
+    try:
+        rs = conn.execute("SELECT tx_date, amount, memo FROM deposit_ledger WHERE username=? "
+                          "AND kind='stock_credit' ORDER BY tx_date, id", (str(owner),)).fetchall()
+        out = {}
+        for r in rs:
+            m = re.search(r"\[주문 ([^\]]+)\]", str(r['memo'] or ''))
+            if not m:
+                continue
+            o = m.group(1).strip()
+            d = out.setdefault(o, {'order_no': o, 'net': 0, 'rows': 0, 'last_date': '',
+                                   'memo': '', 'billed': None})
+            d['net'] += _i(r['amount'])
+            d['rows'] += 1
+            d['last_date'] = str(r['tx_date'])[:10]
+            if _i(r['amount']) > 0 and not d['memo']:
+                d['memo'] = re.sub(r"\s*\[주문 [^\]]+\]", '', str(r['memo'] or '')).strip()
+        for o, d in out.items():
+            d['billed'] = stock_credit_billed(conn, owner, o)
+        return sorted(out.values(), key=lambda x: (x['last_date'], x['order_no']), reverse=True)
+    finally:
+        conn.close()
+
+
+def stock_credit_billed(conn, owner, order_no):
+    """그 주문을 보유자 아닌 사람에게 청구한 정산 금액 합 — 없거나 표가 없으면 None."""
+    try:
+        r = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM settle_item "
+                         "WHERE order_no=? AND username<>?", (str(order_no), str(owner))).fetchone()
+    except sqlite3.Error:
+        return None
+    return _i(r['s']) if r and _i(r['n']) else None
+
+
+def stock_credit_set(owner, order_no, target, reason, by=''):
+    """재고 판매 적립 바로잡기 — 그 주문의 적립 합을 target으로 맞춘다.
+
+    지우지 않고 차액만큼 (±) 정정 줄을 남긴다. 같은 [주문 …] 표시를 달아
+    정산 취소·재적립 계산(_stock_credit_net)과 계속 짝이 맞는다.
+    반환: {'ok','msg','diff'}
+    """
+    o = str(order_no or '').strip()
+    note = str(reason or '').strip()
+    tgt = _i(target)
+    if not o:
+        return {'ok': False, 'msg': "주문번호를 넣으세요.", 'diff': 0}
+    if tgt < 0:
+        return {'ok': False, 'msg': "맞는 적립액은 0원 이상이어야 합니다.", 'diff': 0}
+    if not note:
+        return {'ok': False, 'msg': "사유를 적으세요.", 'diff': 0}
+    conn = _conn()
+    ensure(conn)
+    try:
+        diff = tgt - _stock_credit_net(conn, owner, o)
+        if diff == 0:
+            return {'ok': False, 'msg': "지금 적립액과 같아 바꿀 것이 없습니다.", 'diff': 0}
+        _insert(conn, owner, _today(), 'stock_credit', diff,
+                memo=f"재고 판매 적립 정정 · {note} [주문 {o}]", by=by)
+        conn.commit()
+        return {'ok': True, 'msg': "정정했습니다.", 'diff': diff}
     finally:
         conn.close()
 

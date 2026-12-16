@@ -457,6 +457,8 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
         with st.expander(f"💳 {_name} 예치 내역 (전체 기간) · 현재 잔액 {fmt(_bal)}원",
                          expanded=True):
             _user_deposit_section(_u, _name, date(2000, 1, 1), date.today())
+            if not _ro:
+                _stock_credit_fix(_u, _name, USERNAME)
     if _draft_amt:
         st.caption(f"⚪ 아직 청구 전 {fmt(_draft_amt)}원 — "
                    + ("관리자가 청구하면 '청구됨'으로 바뀝니다." if _ro
@@ -663,6 +665,69 @@ def _receipt_original(settle_date, username, name):
                                               '할인', '실단가', '금액')})
     st.caption("영수증은 그날 산 것 **전부**입니다 — 다른 판매자 몫과 재고로 남은 것도 "
                "함께 나옵니다. ✅만 이 판매자 청구에 들어간 품목입니다.")
+
+
+def _stock_credit_fix(_u, _name, by):
+    """🛠 재고 판매 적립 바로잡기 — 주문별 적립 합을 보고, 틀린 주문을 맞는 금액으로.
+
+    적립은 정산 확정·취소 때 자동으로 오가는데, 다시 정산하거나 빌려 출고가 섞이면
+    적립이 빠지거나 반만 남는 일이 있었다. 줄을 지우지 않고 차액만 정정 줄로 남긴다.
+    """
+    try:
+        _ords = _dep.stock_credit_orders(_u)
+    except Exception as _e:
+        st.caption(f"재고 판매 적립 조회 실패: {_e}")
+        return
+    with st.expander(f"🛠 {_name} 재고 판매 적립 바로잡기 — 주문 {len(_ords)}건", expanded=False):
+        st.caption("주문마다 **지금 적립된 합**(적립 − 취소)과 그 주문을 다른 사용자에게 **청구한 금액**을 "
+                   "나란히 봅니다. 다르면 ⚠️. 영수증+재고로 나눈 주문은 청구액에 영수증 몫이 섞여 "
+                   "다를 수 있으니 확인하고 고치세요. 고치면 줄을 지우지 않고 **차액만큼 정정 줄**이 남습니다.")
+        if _ords:
+            st.dataframe(pd.DataFrame([{
+                '': ('⚠️' if (o['billed'] is not None and o['billed'] != o['net']) else ''),
+                '주문번호': o['order_no'],
+                '내용': o['memo'],
+                '지금 적립': o['net'],
+                '정산 청구액': o['billed'],
+                '기록 줄': o['rows'],
+                '마지막': o['last_date'],
+            } for o in _ords]), use_container_width=True, hide_index=True,
+                column_config={_k: st.column_config.NumberColumn(_k, format='%d')
+                               for _k in ('지금 적립', '정산 청구액')})
+        _byo = {o['order_no']: o for o in _ords}
+        _NEW = '➕ 목록에 없는 주문 (직접 입력)'
+        _opts = [o['order_no'] for o in _ords] + [_NEW]
+        _sel = st.selectbox("고칠 주문", _opts, key=f"scf_sel_{_u}",
+                            format_func=lambda x: x if x == _NEW else
+                            f"{'⚠️ ' if (_byo[x]['billed'] is not None and _byo[x]['billed'] != _byo[x]['net']) else ''}"
+                            f"{x} · 지금 {fmt(_byo[x]['net'])}원 · {_byo[x]['memo'][:30]}")
+        if _sel == _NEW:
+            _ono = st.text_input("주문번호", key=f"scf_new_{_u}").strip()
+            _cur = 0
+            _hint = None
+        else:
+            _ono = _sel
+            _cur = int(_byo[_sel]['net'])
+            _hint = _byo[_sel]['billed']
+        _default = int(_hint if _hint is not None else _cur)
+        c1, c2 = st.columns([1, 2])
+        _tgt = c1.number_input("맞는 적립액(원)", min_value=0, step=100, value=_default,
+                               key=f"scf_amt_{_u}_{_ono}")
+        _why = c2.text_input("사유", key=f"scf_why_{_u}_{_ono}",
+                             placeholder="예: 12/11 빌려 출고 재정산 때 적립이 취소됨")
+        _diff = int(_tgt) - _cur
+        if _ono and _diff:
+            st.info(f"주문 {_ono}: 지금 {fmt(_cur)}원 → {fmt(int(_tgt))}원 · "
+                    f"예치금 **{'+' if _diff > 0 else '−'}{fmt(abs(_diff))}원** 정정 줄을 남깁니다.")
+        if st.button("🛠 적립 정정 저장", key=f"scf_go_{_u}_{_ono}", type="primary",
+                     disabled=not (_ono and _diff and _why.strip())):
+            _r = _dep.stock_credit_set(_u, _ono, int(_tgt), _why, by=by)
+            if _r['ok']:
+                st.success(f"✅ 주문 {_ono} 적립을 {fmt(int(_tgt))}원으로 맞췄습니다 "
+                           f"({'+' if _r['diff'] > 0 else '−'}{fmt(abs(_r['diff']))}원).")
+                st.rerun()
+            else:
+                st.error(_r['msg'])
 
 
 def _user_deposit_section(_u, _name, _f, _t, billed=None):
