@@ -1723,6 +1723,10 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                          '상품번호': u['상품번호'], '상품명': u['상품명'],
                          '구분': u['구분'], '요청자': dmap.get(u.get('요청자') or '', ''),
                          '영수증수량': int(u.get('영수증수량') or 1),
+                         '정산주문': int(u.get('정산주문') or 0),
+                         '발송미정산': int(u.get('발송미정산') or 0),
+                         '재고입고': int(u.get('재고입고') or 0),
+                         '반품요청': int(u.get('반품요청') or 0),
                          '남은수량': int(u.get('남은수량') or 1),
                          '정가': _list_by.get(_n(u['상품번호']), 0),
                          '팩단가': int(u['단가'] or 0)} for u in _assign_src]
@@ -1735,7 +1739,8 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 pd.DataFrame(_um_rows), use_container_width=True, hide_index=True,
                 key=f"rs_memo_editor_{d_day}_{_um_sig}",
                 disabled=['상품번호', '상품명', '구분', '요청자', '팩단가',
-                          '영수증수량', '남은수량', '정가'],
+                          '영수증수량', '정산주문', '발송미정산', '재고입고', '반품요청',
+                          '남은수량', '정가'],
                 column_config={
                     '배정': st.column_config.CheckboxColumn(
                         '배정', help='체크하면 아래에 수량·메모 입력칸이 생깁니다'),
@@ -1754,7 +1759,26 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     '남은수량': st.column_config.NumberColumn(
                         '남은수량', format='%d',
                         help='아직 아무에게도 주지 않은 팩 수. 이만큼까지 배정할 수 있습니다.'),
+                    '정산주문': st.column_config.NumberColumn(
+                        '정산주문', format='%d', help='이번 정산에서 주문에 붙은 수량'),
+                    '발송미정산': st.column_config.NumberColumn(
+                        '발송미정산', format='%d',
+                        help='이 날 발송했는데 정산에 안 붙은 주문 — 물건은 나갔다고 보고 뺍니다. '
+                             '아래 목록에서 어떤 주문인지 확인하세요.'),
+                    '재고입고': st.column_config.NumberColumn(
+                        '재고입고', format='%d', help='이 날 이미 재고로 넘긴 수량'),
+                    '반품요청': st.column_config.NumberColumn(
+                        '반품요청', format='%d', help='매장 반품으로 뺀 수량'),
                 })
+            # 발송미정산이 남은 수량을 줄였으면 어떤 주문인지 바로 보여 준다
+            _xo = [(u['상품명'], x) for u in _assign_src for x in (u.get('_extra_orders') or [])]
+            if _xo:
+                st.caption("📦 **발송미정산** — 이 날 발송했는데 정산에 안 붙어 영수증에서 뺀 주문: "
+                           + " · ".join(f"{dmap.get(x.get('username'), x.get('username'))} "
+                                        f"{x.get('order_no')} ({_nm[:16]} {int(x.get('units') or 0)}개)"
+                                        for _nm, x in _xo)
+                           + " — 재고에서 나간 주문이면 그대로 두고, 이 영수증 물건이면 "
+                             "**✏️ 매칭 수정**에서 그 주문을 붙이세요.")
             _checked = [_um_rows[i] for i, r in enumerate(_um_ed.to_dict('records'))
                         if r.get('배정')]
 
@@ -4170,6 +4194,12 @@ def _build_assign_rows(unmatched, receipt_items, alloc, d_day):
             '구분': '주문없음' if int(l.get('units_used') or 0) <= 0 else '팔고남음',
             '요청자': str(l.get('owner') or ''),
             'split_qty': _sq,
+            # 남은수량 계산 근거(팩) — 영수증 − 정산 주문 − 발송·정산 안 됨 − 재고 입고 − 반품요청
+            '정산주문': (int(l.get('units_used') or 0) - int(l.get('extra_units') or 0)) // _sq,
+            '발송미정산': int(l.get('extra_units') or 0) // _sq,
+            '재고입고': int(_lots.get(_c, 0) or 0) // _sq,
+            '반품요청': int(_rets.get(_c, 0) or 0) // _sq,
+            '_extra_orders': l.get('extra_orders') or [],
         })
     out.sort(key=lambda r: (-r['남은수량'] * r['단가'], r['상품명']))
     return out

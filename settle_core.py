@@ -611,14 +611,14 @@ def leftovers(receipt_items, alloc_rows, settle_date, users=None):
     # 발송은 됐는데 정산에 못 붙은 건도 실물은 나갔다 — 재고에서 빼야 한다.
     # 안 빼면 있지도 않은 재고가 잡히고, 다음 날 그 재고로 다른 주문을 메꿨다고
     # 계산해 같은 물건이 두 번 쓰인다.
-    extra = {}
+    extra, extra_rows = {}, []
     try:
-        extra, _ = _rs.dispatch_consumption(
+        extra, extra_rows = _rs.dispatch_consumption(
             str(settle_date), [x.get('상품번호') for x in (receipt_items or [])],
             matched_keys={(r.get('username'), r.get('order_no')) for r in rows},
             users=users)
     except Exception:
-        extra = {}
+        extra, extra_rows = {}, []
 
     hints = owner_hints(settle_date)
     out = []
@@ -632,6 +632,10 @@ def leftovers(receipt_items, alloc_rows, settle_date, users=None):
             'packs_left': round(l['packs_left'], 2),
             'amount': int(_i(l['unit_price']) / sq * _i(l['units_left'])),
             'owner': hints.get(l['costco_no'], ''),
+            # 남은 수량이 왜 그만큼인지 — '발송했는데 정산에 안 붙은 주문'이 몰래 빼 간다(12/16 MEVGAL)
+            'extra_units': _i(extra.get(l['costco_no'], 0)),
+            'extra_orders': [x for x in (extra_rows or [])
+                             if str(x.get('costco_no')) == str(l['costco_no'])],
         })
     return out
 
