@@ -375,6 +375,14 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     help="이 날 이후 처음 올린 상품만 한도에 셉니다. 비우면 처음부터 전부(누적). "
                          "처음 한도를 걸면 그날로 자동 설정됩니다.")
                 _nsd_s = _nsd.isoformat() if _nsd else ''
+                # 🔄 초기화 — 기준일을 오늘로: 지금까지 올린 것은 빼고 0부터 다시 센다(12/16)
+                if _nc1.button("🔄 등록 수 초기화 (오늘부터 0으로 다시 셈)",
+                               key=f"nvreset_{u['username']}"):
+                    from db_naver_reg import set_naver_reg_since as _nrs
+                    _nrs(u['username'], _ndate.today().isoformat())
+                    st.session_state.pop(f"nvsince_{u['username']}", None)
+                    st.success("✅ 네이버 등록 수를 초기화했습니다 — 오늘부터 다시 셉니다.")
+                    st.rerun()
                 if _nsd_s != _nsince:
                     from db_naver_reg import set_naver_reg_since
                     set_naver_reg_since(u['username'], _nsd_s)
