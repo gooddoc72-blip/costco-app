@@ -1610,8 +1610,14 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     "**영수증에 없는 발송건**으로 옮겨지고 거기서 **재고 보유자**를 고른다\n"
                     "- ✂️ **끊기** — 이번 청구에서 뺀다(다음 정산에 다시 뜬다)")
             # 같은 처리를 여러 줄에 — 체크하고 아래에서 한 번에 (12/16 Jini Park 베이비벨 29건)
-            _all_ov = bool(_ov_keys) and st.checkbox(
-                f"☑️ 확인 필요한 줄({len(_ov_keys)}건) 모두 선택", key=f"rs_batch_allov_{d_day}")
+            # ① 처리 방식을 먼저 고르고 ② 표에서 줄을 체크하고 ③ 적용 — 순서대로 위에서 아래로
+            _bc1, _bc2 = st.columns([2, 1.3])
+            _bulk_h = _bc1.selectbox("① 일괄 처리 방식 → ② 표 맨 앞 '선택' 칸 체크 → ③ 아래 적용 버튼",
+                                     [_TOSTK, _OKV, _CUT, _KEEP],
+                                     key=f"rs_batch_bulk_h_{d_day}")
+            _bc2.write("")
+            _all_ov = bool(_ov_keys) and _bc2.checkbox(
+                f"☑️ 확인 필요한 줄({len(_ov_keys)}건) 모두 체크", key=f"rs_batch_allov_{d_day}")
             drows, _dkeys = [], []
             for r in rows:
                 _lu = _list_by.get(_n(r.get('costco_no')), 0)
@@ -1658,14 +1664,12 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 if _r.get('선택'):
                     _sel_keys.append(_dkeys[_i])
             _bulk_go = False
-            if _sel_keys:
-                _bc1, _bc2 = st.columns([2, 1])
-                _bulk_h = _bc1.selectbox(f"체크한 {len(_sel_keys)}줄 처리",
-                                         [_OKV, _TOSTK, _CUT, _KEEP],
-                                         key=f"rs_batch_bulk_h_{d_day}")
-                _bc2.write("")
-                _bulk_go = _bc2.button(f"✔ 체크한 {len(_sel_keys)}줄 한 번에 적용", type="primary",
-                                       key=f"rs_batch_bulk_go_{d_day}", use_container_width=True)
+            if _ov_keys or _sel_keys:
+                _bulk_go = st.button(
+                    f"✔ ③ 체크한 {len(_sel_keys)}줄을 「{_bulk_h}」로 한 번에 적용"
+                    if _sel_keys else "✔ ③ 표에서 '선택' 칸을 체크하면 한 번에 적용됩니다",
+                    type="primary", key=f"rs_batch_bulk_go_{d_day}",
+                    disabled=not _sel_keys)
                 if _bulk_go:
                     _acts = {k: _bulk_h for k in _sel_keys
                              if _bulk_h != (_OKV if k in _ok_set else _KEEP)}
