@@ -2028,6 +2028,24 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     if not _um5:
                         st.caption("이 사용자의 배치 건이 없습니다.")
                 else:
+                    # 품목별 수량 요약(12/16) — 주문 줄만으로는 '무엇을 몇 개' 보냈는지 세기 어렵다
+                    _grp = {}
+                    for r in _mine:
+                        _gk = _n(r.get('costco_no')) or str(r.get('product_name') or '').strip()
+                        _g = _grp.setdefault(_gk, {'상품번호': _n(r.get('costco_no')),
+                                                   '상품명': str(r.get('product_name') or '')[:40],
+                                                   '주문': 0, '수량': 0, '청구액': 0})
+                        _g['주문'] += 1
+                        _g['수량'] += int(r.get('qty') or 1)
+                        _g['청구액'] += int(r.get('amount') or 0)
+                    st.markdown(f"**📊 품목별 수량** — {len(_grp)}개 품목 · "
+                                f"총 {sum(g['수량'] for g in _grp.values())}개")
+                    st.dataframe(
+                        pd.DataFrame(sorted(_grp.values(), key=lambda g: -g['수량'])),
+                        use_container_width=True, hide_index=True,
+                        column_config={_k: st.column_config.NumberColumn(_k, format='%d')
+                                       for _k in ('주문', '수량', '청구액')})
+                    st.markdown("**🧾 주문별**")
                     # 금액을 여기서 고칠 수 있어야 한다. 남의 재고로 나간 건은
                     # 웃돈이 자동으로 얹히는데 실제로 합의한 값이 다를 수 있고,
                     # 내품수량이 다른 건도 여기서 바로 잡는 편이 빠르다.
