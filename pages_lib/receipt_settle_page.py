@@ -1609,6 +1609,9 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     "- 📦 **재고에서 나감** — 본인·다른 사용자 재고에서 나갔다. 아래 "
                     "**영수증에 없는 발송건**으로 옮겨지고 거기서 **재고 보유자**를 고른다\n"
                     "- ✂️ **끊기** — 이번 청구에서 뺀다(다음 정산에 다시 뜬다)")
+            # 같은 처리를 여러 줄에 — 체크하고 아래에서 한 번에 (12/16 Jini Park 베이비벨 29건)
+            _all_ov = bool(_ov_keys) and st.checkbox(
+                f"☑️ 확인 필요한 줄({len(_ov_keys)}건) 모두 선택", key=f"rs_batch_allov_{d_day}")
             drows, _dkeys = [], []
             for r in rows:
                 _lu = _list_by.get(_n(r.get('costco_no')), 0)
@@ -1618,6 +1621,7 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 _key = (r.get('username'), r.get('order_no'))
                 _dkeys.append(_key)
                 drows.append({
+                    '선택': bool(_all_ov and _key in _ov_keys),
                     '처리': (_OKV if _key in _ok_set else _KEEP),
                     '확인': _ov_keys.get(_key, ''),
                     '사용자': dmap.get(r['username'], r['username']),
@@ -1636,20 +1640,39 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
             _dkeys = [_dkeys[i] for i in _ord]
             _ded = st.data_editor(
                 pd.DataFrame(drows), use_container_width=True, hide_index=True,
-                key=f"rs_batch_ed_{d_day}_{len(rows)}_{len(_ov_keys)}",
-                disabled=[c for c in drows[0] if c != '처리'] if drows else [],
-                column_config={'처리': st.column_config.SelectboxColumn(
+                key=f"rs_batch_ed_{d_day}_{len(rows)}_{len(_ov_keys)}_{int(_all_ov)}",
+                disabled=[c for c in drows[0] if c not in ('처리', '선택')] if drows else [],
+                column_config={'선택': st.column_config.CheckboxColumn(
+                    '선택', help='체크한 줄은 아래 "체크한 줄 처리"로 한 번에 정합니다'),
+                    '처리': st.column_config.SelectboxColumn(
                     '처리', options=[_KEEP, _OKV, _TOSTK, _CUT],
                     help='영수증보다 많이 나간 줄은 꼭 정하세요. 다른 줄도 끊거나 '
                          '재고 출고로 바꿀 수 있습니다.')})
             _acts = {}
+            _sel_keys = []
             for _i, _r in enumerate(_ded.to_dict('records')):
                 _h = str(_r.get('처리') or '')
                 _was = _OKV if _dkeys[_i] in _ok_set else _KEEP
                 if _h != _was:
                     _acts[_dkeys[_i]] = _h
-            if _acts and st.button(f"✔ 처리 {len(_acts)}건 적용", type="primary",
-                                   key=f"rs_batch_apply_{d_day}"):
+                if _r.get('선택'):
+                    _sel_keys.append(_dkeys[_i])
+            _bulk_go = False
+            if _sel_keys:
+                _bc1, _bc2 = st.columns([2, 1])
+                _bulk_h = _bc1.selectbox(f"체크한 {len(_sel_keys)}줄 처리",
+                                         [_OKV, _TOSTK, _CUT, _KEEP],
+                                         key=f"rs_batch_bulk_h_{d_day}")
+                _bc2.write("")
+                _bulk_go = _bc2.button(f"✔ 체크한 {len(_sel_keys)}줄 한 번에 적용", type="primary",
+                                       key=f"rs_batch_bulk_go_{d_day}", use_container_width=True)
+                if _bulk_go:
+                    _acts = {k: _bulk_h for k in _sel_keys
+                             if _bulk_h != (_OKV if k in _ok_set else _KEEP)}
+                    if not _acts:
+                        st.info("체크한 줄이 이미 그 처리로 되어 있습니다.")
+            if _acts and (_bulk_go or st.button(f"✔ 처리 {len(_acts)}건 적용", type="primary",
+                                                key=f"rs_batch_apply_{d_day}")):
                 _to_cut = {k for k, h in _acts.items() if h in (_TOSTK, _CUT)}
                 for k, h in _acts.items():
                     if h == _OKV:
