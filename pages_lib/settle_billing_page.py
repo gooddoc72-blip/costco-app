@@ -1375,6 +1375,9 @@ def _deduct_section(ds, invs, dmap, bal, ded, USERNAME):
 
 
 # ── 💳 예치금 관리 ────────────────────────────────────────────
+_PICK = '— 판매자 선택 —'
+
+
 def _tab_deposit(USERNAME, dmap):
     st.subheader("💳 예치금")
     st.caption("판매자가 미리 맡긴 돈입니다. 잔액은 아래 **내역의 합계**에서만 나옵니다 — "
@@ -1498,7 +1501,9 @@ def _tab_deposit(USERNAME, dmap):
         (st.success if _ch_msg[0] else st.error)(_ch_msg[1])
     with st.form("dep_charge", clear_on_submit=True):
         c1, c2, c3 = st.columns([2, 1.4, 1.2])
-        _u = c1.selectbox("판매자", _users, format_func=lambda u: dmap.get(u, u),
+        # 기본값이 목록 첫 사람(관리자)이면 고르지 않고 눌러도 관리자 앞으로 들어간다(12/16)
+        _u = c1.selectbox("판매자", [_PICK] + _users,
+                          format_func=lambda u: u if u == _PICK else dmap.get(u, u),
                           key="dep_ch_u")
         _amt = c2.number_input("예치 금액(원)", min_value=0, step=10000, key="dep_ch_amt")
         _d = c3.date_input("입금일", value=date.today(), key="dep_ch_d")
@@ -1507,6 +1512,9 @@ def _tab_deposit(USERNAME, dmap):
         _again = st.checkbox("같은 날짜·금액이 이미 있어도 한 번 더 등록 (실제로 두 번 입금된 경우만)",
                              key="dep_ch_again")
         if st.form_submit_button("➕ 예치 등록", type="primary", use_container_width=True):
+            if _u == _PICK:
+                st.session_state['_dep_ch_msg'] = (False, "판매자를 고르세요 — 등록하지 않았습니다.")
+                st.rerun()
             _same = [r for r in (_dep.ledger(username=_u, date_from=str(_d), date_to=str(_d)) or [])
                      if r['kind'] == 'charge' and int(r['amount'] or 0) == int(_amt)]
             if _same and not _again:
@@ -1527,7 +1535,8 @@ def _tab_deposit(USERNAME, dmap):
                    "나중에 '왜 이 잔액이 되었나'에 답할 근거가 이 메모뿐입니다. "
                    "구매 차감을 되돌리는 것은 여기가 아니라 **일별 정산·청구 › 입금완료 취소**입니다.")
         c1, c2 = st.columns([2, 1.4])
-        _au = c1.selectbox("판매자", _users, format_func=lambda u: dmap.get(u, u),
+        _au = c1.selectbox("판매자", [_PICK] + _users,
+                           format_func=lambda u: u if u == _PICK else dmap.get(u, u),
                            key="dep_adj_u")
         _aamt = c2.number_input("조정 금액 (+늘림 / −줄임)", step=1000, value=0,
                                 key="dep_adj_amt")
@@ -1535,7 +1544,11 @@ def _tab_deposit(USERNAME, dmap):
         _am = st.session_state.pop('_dep_adj_msg', None)
         if _am:
             st.success(_am)
-        if st.button("🛠 조정 적용", key="dep_adj_go"):
+        if _au != _PICK and int(_aamt):
+            st.info(f"**{dmap.get(_au, _au)}** 예치금을 {'+' if int(_aamt) > 0 else '−'}"
+                    f"{fmt(abs(int(_aamt)))}원 조정합니다 · 지금 잔액 {fmt(int(_bal.get(_au, 0)))}원 → "
+                    f"{fmt(int(_bal.get(_au, 0)) + int(_aamt))}원")
+        if st.button("🛠 조정 적용", key="dep_adj_go", disabled=(_au == _PICK)):
             r = _dep.adjust(_au, int(_aamt), _amemo, by=USERNAME)
             if r['ok']:
                 st.session_state['_dep_adj_msg'] = (f"✅ {dmap.get(_au, _au)} 조정 {fmt(int(_aamt))}원 — "
