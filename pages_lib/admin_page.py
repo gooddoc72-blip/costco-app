@@ -359,16 +359,32 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 _nq = naver_reg_quota(u['username'])
                 _nc1, _nc2 = st.columns([1, 2])
                 _nlim_new = _nc1.number_input(
-                    "네이버 등록 한도 (누적, 0=무제한)", min_value=0, max_value=1000000,
+                    "네이버 등록 한도 (기준일부터, 0=무제한)", min_value=0, max_value=1000000,
                     step=50, value=int(_nq['limit'] or 0),
                     key=f"nvlim_{u['username']}",
                     help="이 사용자가 코코비즈에서 자기 스토어에 올릴 수 있는 누적 "
                          "상품 수. 수동등록·무인자동만 셉니다 — 관리자가 대신 올려 "
                          "주는 카페24 대행등록은 세지 않습니다. 0이면 제한 없음.")
+                # 기준일 — 이 날 이후 새로 올린 상품만 한도에 센다(비우면 처음부터 누적)
+                from datetime import date as _ndate
+                _nsince = str(_nq.get('since') or '')
+                _nsd = _nc1.date_input(
+                    "한도 기준일 (이 날부터 셈)",
+                    value=(_ndate.fromisoformat(_nsince) if _nsince else None),
+                    key=f"nvsince_{u['username']}",
+                    help="이 날 이후 처음 올린 상품만 한도에 셉니다. 비우면 처음부터 전부(누적). "
+                         "처음 한도를 걸면 그날로 자동 설정됩니다.")
+                _nsd_s = _nsd.isoformat() if _nsd else ''
+                if _nsd_s != _nsince:
+                    from db_naver_reg import set_naver_reg_since
+                    set_naver_reg_since(u['username'], _nsd_s)
+                    st.success(f"✅ 네이버 등록 한도 기준일 {_nsd_s or '없음(누적)'}로 저장")
+                    st.rerun()
                 with _nc2:
                     st.write("")
                     if _nq['limit']:
-                        st.caption(f"현재 **{_nq['used']} / {_nq['limit']}**개 등록 "
+                        st.caption(f"{'**' + _nsince + '** 이후 ' if _nsince else '누적 '}"
+                                   f"현재 **{_nq['used']} / {_nq['limit']}**개 등록 "
                                    f"(남은 {_nq['remaining']}개)"
                                    + ("  ·  🚫 한도 소진" if _nq['blocked'] else ""))
                     else:

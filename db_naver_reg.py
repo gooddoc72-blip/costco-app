@@ -30,6 +30,7 @@ SOURCE_LABELS = {
 }
 
 LIMIT_KEY = 'naver_register_limit'   # 사용자 설정. 0/빈값 = 무제한.
+SINCE_KEY = 'naver_register_limit_since'   # 한도 기준일(YYYY-MM-DD). 빈값 = 처음부터 누적(12/16)
 
 #: 한도에서 빼는 경로 — **관리자가 대신 올려 주는 건**이다.
 #   한도는 '사용자가 코코비즈에서 자기 스토어에 올리는 양'을 조절하려고 둔 것이다.
@@ -229,10 +230,22 @@ def get_naver_reg_count(username):
     """
     if not str(username or '').strip():
         return 0
+    since = get_naver_reg_since(username)
     conn = get_auth_db()
     try:
         _ensure(conn)
         _ph = ",".join("?" * len(LIMIT_EXEMPT_SOURCES))
+        if since:
+            # 기준일 이후 **처음** 올린 상품만 — 예전 상품을 수정 재등록한 건 새로 세지 않고,
+            #   과거분(소급)은 기준일 전부터 있던 상품이라 뺀다.
+            row = conn.execute(
+                "SELECT COUNT(*) FROM (SELECT origin_no, MIN(created_at) m, "
+                "  SUM(CASE WHEN COALESCE(source,'')='backfill' THEN 1 ELSE 0 END) bf "
+                "  FROM naver_register_log WHERE username=? "
+                "   AND TRIM(COALESCE(origin_no,''))<>'' AND COALESCE(source,'') NOT IN (%s) "
+                "  GROUP BY origin_no) WHERE bf=0 AND m>=?" % _ph,
+                [str(username)] + list(LIMIT_EXEMPT_SOURCES) + [since]).fetchone()
+            return int(row[0] or 0)
         row = conn.execute(
             "SELECT COUNT(DISTINCT origin_no) FROM naver_register_log "
             " WHERE username=? AND TRIM(COALESCE(origin_no,''))<>''"
@@ -262,7 +275,28 @@ def get_naver_reg_limit(username):
 
 def set_naver_reg_limit(username, limit):
     from db_products import set_setting
+    _was = get_naver_reg_limit(username)
     set_setting(username, LIMIT_KEY, str(max(0, int(limit or 0))))
+    # 처음 한도를 걸 때는 그날부터 센다 — 이미 올려 둔 상품으로 한도가 바로 차지 않게.
+    #   기준일이 이미 있으면 숫자만 바꾼다(기준일은 관리자가 따로 고친다).
+    if int(limit or 0) > 0 and _was <= 0 and not get_naver_reg_since(username):
+        from datetime import date as _date
+        set_naver_reg_since(username, _date.today().isoformat())
+
+
+def get_naver_reg_since(username):
+    """한도 기준일 'YYYY-MM-DD' — 빈 문자열이면 처음부터 누적."""
+    try:
+        from db_products import get_setting
+        v = str(get_setting(username, SINCE_KEY) or '').strip()[:10]
+    except Exception:
+        v = ''
+    return v if len(v) == 10 else ''
+
+
+def set_naver_reg_since(username, since):
+    from db_products import set_setting
+    set_setting(username, SINCE_KEY, str(since or '')[:10])
 
 
 def naver_reg_quota(username):
@@ -271,9 +305,11 @@ def naver_reg_quota(username):
     lim = get_naver_reg_limit(username)
     used = get_naver_reg_count(username)
     if lim <= 0:
-        return {'limit': 0, 'used': used, 'remaining': None, 'blocked': False}
+        return {'limit': 0, 'used': used, 'remaining': None, 'blocked': False,
+                'since': get_naver_reg_since(username)}
     rem = max(0, lim - used)
-    return {'limit': lim, 'used': used, 'remaining': rem, 'blocked': rem <= 0}
+    return {'limit': lim, 'used': used, 'remaining': rem, 'blocked': rem <= 0,
+            'since': get_naver_reg_since(username)}
 
 
 def block_reason_by_client_id(client_id, source='', reg_user=''):
@@ -292,7 +328,9 @@ def block_reason_by_client_id(client_id, source='', reg_user=''):
         return None
     q = naver_reg_quota(un)
     if q['blocked']:
-        return (f"네이버 등록 한도 초과 — '{un}' 누적 {q['used']}/{q['limit']}건. "
+        return (f"네이버 등록 한도 초과 — '{un}' "
+                f"{(q.get('since') or '')[5:].replace('-', '/') + ' 이후 ' if q.get('since') else '누적 '}"
+                f"{q['used']}/{q['limit']}건. "
                 "관리자에게 한도 상향을 요청하세요.")
     return None
 
@@ -366,6 +404,7 @@ def naver_reg_summary(date_from='', date_to=''):
             'limit': q['limit'],
             'remaining': q['remaining'],
             'blocked': q['blocked'],
+            'since': q.get('since') or '',
         })
     out.sort(key=lambda d: -d['total'])
     return out

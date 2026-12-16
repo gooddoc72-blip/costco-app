@@ -99,6 +99,7 @@ def render(key_prefix="nvlog", show_backfill=True, nested=False, editable=False)
             "카페24대행": _bs.get('cafe24', 0),
             "과거분": _bs.get('backfill', 0),
             "한도 대상": int(_r.get('counted') or 0),
+            "기준일": str(_r.get('since') or '') or '누적',
             # 편집 가능한 열이라 숫자로 통일한다 — '무제한'을 글자로 넣으면
             # 숫자 열이 되지 못해 표 안에서 고칠 수 없다. 0이 곧 무제한이다.
             "한도(0=무제한)": int(_r['limit'] or 0),
@@ -133,8 +134,9 @@ def render(key_prefix="nvlog", show_backfill=True, nested=False, editable=False)
                      "카페24 대행등록은 세지 않습니다.** 0이면 제한 없음."),
             "한도 대상": st.column_config.NumberColumn(
                 "한도 대상", format='%d',
-                help="한도에 세는 건수입니다. **카페24 대행등록은 빠집니다** — "
-                     "관리자가 대신 올려 주는 건이라 사용자 한도로 막지 않습니다."),
+                help="한도에 세는 건수입니다. **기준일 이후 처음 올린 상품만** 셉니다"
+                     "(기준일이 '누적'이면 처음부터 전부). **카페24 대행등록·과거분은 빠집니다.** "
+                     "기준일은 관리자 › 회원 관리에서 사용자별로 고칩니다."),
             **{_k: st.column_config.NumberColumn(_k, format='%d')
                for _k in ("누적", "기간내", "수동", "무인", "카페24대행", "과거분")},
         })
