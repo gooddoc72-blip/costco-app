@@ -129,12 +129,17 @@ def _step(conn, spec, by=''):
         eff.append(('dep', ow, -n))
 
     new = {'source': '', 'stock_owner': '', 'product_no': str(it['product_no'] or ''),
-           'unit_price': 0, 'amount': 0, 'split_qty': _i(it['split_qty']) or 1,
+           'qty': 0, 'unit_price': 0, 'amount': 0, 'split_qty': _i(it['split_qty']) or 1,
            'pack': _i(it['pack']) or 1, 'receipt_date': str(it['receipt_date'] or d)}
     basis, takes, warn, what = 0, [], [], ''
     new_lots = set()
     want_amt = spec.get('amount')
     qty = max(1, _i(it['qty']))
+    # 예전에 '일부만 재고'로 나눈 줄(영수증 줄에 보유자가 붙음)은 줄 수량이 영수증 몫뿐이다 —
+    #   다시 고칠 때는 재고로 나간 몫을 더해 주문 전체 수량으로 되돌린다
+    if str(it['source']) == 'receipt' and str(it['stock_owner'] or ''):
+        qty += sum(_i(m['qty']) for m in moves)
+    new['qty'] = qty
 
     if mode == MODE_STOCK:
         ow = str(spec.get('owner') or '').strip()
@@ -143,7 +148,14 @@ def _step(conn, spec, by=''):
             pno = f"BORROW-{o}"
         if not ow or not pno:
             raise EditError("재고 보유자와 상품번호가 필요합니다.")
-        need = _units(it, pno)
+        # 일부만 재고에서 나감(12/16) — k개는 재고, 나머지는 그날 영수증 품목
+        k = _i(spec.get('stock_qty'))
+        split = 0 < k < qty
+        if split:
+            import settle_core as _scu
+            need = _scu._units_of(u, pno, it.get('product_name'), k)
+        else:
+            need = _units(it, pno)
         cross = ow != u
         left, unpaid = need, 0
         for l in conn.execute("SELECT * FROM inventory_lots WHERE owner=? AND product_no=? AND status='ACTIVE' "
@@ -166,7 +178,7 @@ def _step(conn, spec, by=''):
             if want_amt is not None and _i(want_amt) > 0:
                 per = max(0, _i(want_amt) - led) // left
             else:
-                per = _i(it['unit_price']) * qty // max(1, need)
+                per = _i(it['unit_price']) * (k if split else qty) // max(1, need)
             if cross and per <= 0:
                 raise EditError("장부에 없는 재고라 단가를 모릅니다 — '청구액 직접 적기'로 금액을 적으세요.")
             import settle_core as _sc0
@@ -185,7 +197,27 @@ def _step(conn, spec, by=''):
         if left > 0:
             raise EditError(f"보유자 재고가 모자랍니다 — 상품번호 {pno} {need}개 필요, {need - left}개 남음. '수동'을 켜면 모자란 수량을 등록하고 출고합니다.")
         auto = basis + sum(t[3] for t in takes) if cross else unpaid
-        amt = auto if want_amt is None else _i(want_amt)
+        ramt, rq = 0, 0
+        if split:
+            cno, up = str(spec.get('costco_no') or '').strip(), _i(spec.get('unit_price'))
+            if not cno or up <= 0:
+                raise EditError("나머지 수량을 붙일 영수증 품목을 고르세요.")
+            import receipt_settle as _rs
+            sp, pk = _rs._split_pack(_product_of(it))
+            sp, pk = max(1, _i(sp)), max(1, _i(pk))
+            rq = qty - k
+            ramt = (up // sp) * rq * pk
+            have = _i(spec.get('receipt_qty')) * sp
+            used = sum(max(1, _i(r['qty'])) * max(1, _i(r['pack'])) for r in conn.execute(
+                "SELECT qty, pack FROM settle_item WHERE settle_date=? AND product_no=? AND source='receipt' "
+                "AND id<>?", (d, cno, it['id'])))
+            if have and used + rq * pk > have:
+                warn.append(f"그날 영수증 수량 {have}개보다 많이 붙습니다(붙은 것 {used} + 이번 {rq * pk})")
+            # 재고 몫 = 자동값, 청구액을 적었으면 영수증 몫을 뺀 나머지
+            amt = auto if want_amt is None else max(0, _i(want_amt) - ramt)
+            auto += ramt
+        else:
+            amt = auto if want_amt is None else _i(want_amt)
         if cross and amt <= 0:
             raise EditError("남의 재고인데 청구액이 0원입니다 — 금액을 직접 적으세요.")
         now = _inv._now()
@@ -204,8 +236,17 @@ def _step(conn, spec, by=''):
                               f"{d} 정산(수정) [주문 {o}]")
             eff.append(('dep', ow, amt))
         what = f"{ow} 재고" if cross else '본인 재고'
-        new.update(source='stock', stock_owner=ow, product_no=pno, amount=amt,
-                   unit_price=(amt if amt else basis) // qty)
+        if split:
+            # 한 줄로 남긴다(같은 주문·같은 번호 두 줄은 원장 UNIQUE에 걸린다).
+            #   영수증 소비는 rq개만 세도록 qty=rq, 재고는 위에서 k개를 뺐다.
+            #   stock_owner가 있어 재고 자동정리가 '구입 후 발송'으로 보고 되돌리지 않는다.
+            what = f"영수증 {cno} {rq}개 + {what} {k}개"
+            amt += ramt
+            new.update(source='receipt', stock_owner=ow, product_no=cno, qty=rq, unit_price=up,
+                       amount=amt, split_qty=sp, pack=pk, receipt_date=d)
+        else:
+            new.update(source='stock', stock_owner=ow, product_no=pno, amount=amt,
+                       unit_price=(amt if amt else basis) // qty)
         if want_amt is not None and amt != auto:
             warn.append(f"자동 계산 {auto:,}원과 다른 금액입니다")
     elif mode == MODE_RECEIPT:
@@ -247,17 +288,18 @@ def _step(conn, spec, by=''):
         conn.execute("DELETE FROM inventory_lots WHERE id=?", (l['id'],))
         eff.append(('stock', str(l['owner']), -_i(l['qty_in'])))
 
-    old = (str(it['source']), str(it['stock_owner'] or ''), str(it['product_no'] or ''), _i(it['amount']))
-    if old == (new['source'], new['stock_owner'], new['product_no'], new['amount']) and \
+    old = (str(it['source']), str(it['stock_owner'] or ''), str(it['product_no'] or ''), _i(it['amount']),
+           max(1, _i(it['qty'])))
+    if old == (new['source'], new['stock_owner'], new['product_no'], new['amount'], new['qty']) and \
             {(m['lot_id'], _i(m['qty'])) for m in moves} == {(t[0], t[1]) for t in takes}:
         raise EditError("바뀌는 것이 없습니다.")
     note = str(spec.get('memo') or '').strip()
     memo = f"{PIN} {what}" + (f" · {note}" if note else '') + (f" ({by})" if by else '')
     proxy = 1 if _is_self(u) else _i(it.get('proxy'))
     conn.execute(
-        "UPDATE settle_item SET source=?, stock_owner=?, product_no=?, unit_price=?, amount=?, split_qty=?, "
+        "UPDATE settle_item SET source=?, stock_owner=?, product_no=?, qty=?, unit_price=?, amount=?, split_qty=?, "
         "pack=?, receipt_date=?, memo=?, proxy=?, created_by=? WHERE id=?",
-        (new['source'], new['stock_owner'], new['product_no'], new['unit_price'], new['amount'],
+        (new['source'], new['stock_owner'], new['product_no'], new['qty'], new['unit_price'], new['amount'],
          new['split_qty'], new['pack'], new['receipt_date'], memo, proxy,
          str(by or it['created_by'] or ''), it['id']))
     # 같은 사람에게 되돌렸다 다시 뺀 것은 합쳐서 순변화만 보여 준다

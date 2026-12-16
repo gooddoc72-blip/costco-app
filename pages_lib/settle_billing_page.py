@@ -1100,8 +1100,34 @@ def _edit_items_panel(ds, u, picked, inv, dmap, by, how):
                 value=int(picked[0]['unit_price'] or 0) * max(1, int(picked[0]['qty'] or 1))))
         if not _own:
             return
-        specs = [{'id': i['id'], 'mode': 'stock', 'owner': _own, 'amount': _amt, 'manual': _man,
-                  'stock_no': _sno or str(i['product_no'] or '')} for i in picked]
+        # 일부만 재고에서 나감 — 2개 주문 중 1개는 재고, 1개는 그날 영수증 품목 같은 경우
+        _split = {}
+        _oq = max(1, int(picked[0]['qty'] or 1)) if len(picked) == 1 else 1
+        if _oq > 1:
+            _kq = int(st.number_input(f"재고에서 나간 수량 (주문 {_oq}개 중)", min_value=1,
+                                      max_value=_oq, value=_oq, step=1, key=f"se_kq_{_k}",
+                                      help="일부만 재고에서 나갔으면 그 수량만 적으세요. "
+                                           "나머지는 그날 영수증 품목으로 붙입니다."))
+            if _kq < _oq:
+                _rc2 = {}
+                for r in (get_receipt_items_by_date(u, ds) or []):
+                    _c2 = str(r.get('상품번호') or '').strip()
+                    if _c2 and int(r.get('단가') or 0) > 0:
+                        a = _rc2.setdefault(_c2, {'n': str(r.get('상품명') or ''), 'q': 0, 'p': int(r['단가'])})
+                        a['q'] += int(r.get('수량') or 1)
+                if not _rc2:
+                    st.info(f"{ds} 에 저장된 영수증 품목이 없어 나머지 {_oq - _kq}개를 붙일 수 없습니다.")
+                    return
+                _cur = str(picked[0]['product_no'] or '')
+                _rl = list(_rc2)
+                _c2 = st.selectbox(
+                    f"나머지 {_oq - _kq}개를 붙일 {ds} 영수증 품목", _rl,
+                    index=_rl.index(_cur) if _cur in _rl else 0, key=f"se_krc_{_k}",
+                    format_func=lambda c: f"{_rc2[c]['n'][:30]} · {c} · {fmt(_rc2[c]['p'])}원 · 영수증 {_rc2[c]['q']}개")
+                _split = {'stock_qty': _kq, 'costco_no': _c2, 'unit_price': _rc2[_c2]['p'],
+                          'receipt_qty': _rc2[_c2]['q']}
+        specs = [dict({'id': i['id'], 'mode': 'stock', 'owner': _own, 'amount': _amt, 'manual': _man,
+                       'stock_no': _sno or str(i['product_no'] or '')}, **_split) for i in picked]
     elif len(picked) != 1:
         st.info("이 처리는 **품목 하나씩** 합니다 — 하나만 체크하세요.")
         return
