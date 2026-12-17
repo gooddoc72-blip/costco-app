@@ -174,6 +174,9 @@ async function getTab() {
   }
   const tab = await chrome.tabs.create({ url: "about:blank", active: false });
   _tabId = tab.id;
+  // 크롬 '메모리 절약'이 뒤에 열린 측정 탭을 잠재우면(discard) 문서가 안 바뀌어 25초 내내
+  // 못 읽었다(12/17 mistic19 — 화면은 정상인데 모든 검색어가 0페이지 시간 초과)
+  try { await chrome.tabs.update(_tabId, { autoDiscardable: false }); } catch (e) {}
   return _tabId;
 }
 
@@ -183,7 +186,19 @@ export async function closeTab() {
   _tabId = null;
 }
 
+// 한 번 시간 초과면 측정 탭을 새로 만들어 한 번 더 — 잠들었거나 멈춘 탭을 버린다
 async function readPage(keyword, page, cfg, log) {
+  const r = await readPageOnce(keyword, page, cfg, log);
+  if (r && r.timeout) {
+    if (log) log(`   ↻ ${page}페이지 시간 초과(${r.reason}) — 측정 탭을 새로 열어 다시 읽습니다`);
+    await closeTab();
+    const r2 = await readPageOnce(keyword, page, cfg, log);
+    return r2;
+  }
+  return r;
+}
+
+async function readPageOnce(keyword, page, cfg, log) {
   const tabId = await getTab();
   await chrome.tabs.update(tabId, { url: searchUrl(keyword, page) });
 
@@ -230,7 +245,10 @@ async function readPage(keyword, page, cfg, log) {
     return { ok: false, reason: "확장 사이트 접근 권한 없음 — chrome://extensions › 세부정보 › 사이트 액세스를 '모든 사이트에서'로" };
   if (/error page/i.test(lastErr))
     return { ok: false, reason: "네이버 화면 대신 크롬 오류 페이지(접속 실패·차단)" };
-  return { ok: false, reason: "시간 초과 — 읽지 못함 [" + (lastStatus || "?") + "] " + (lastErr || "오류 없음").slice(0, 120) };
+  let disc = "";
+  try { const t = await chrome.tabs.get(tabId); disc = (t.discarded ? " · 탭 잠듦" : "") + (t.frozen ? " · 탭 멈춤" : ""); } catch (e) {}
+  return { ok: false, timeout: true,
+           reason: "시간 초과 — 읽지 못함 · 탭상태 " + (lastStatus || "?") + disc + " · 오류: " + (lastErr || "없음").slice(0, 160) };
 }
 
 function normQuery(v) { return String(v || "").replace(/\s+/g, " ").trim().toLowerCase(); }
