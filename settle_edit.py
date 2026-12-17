@@ -282,6 +282,13 @@ def _step(conn, spec, by=''):
 
     # 빌릴 때 그 자리에서 등록한 재고 — 다시 안 쓰였으면 지운다(없는 물건이 재고로 남지 않게)
     import settle_core as _sc
+    # 일부만 쓰였으면(2개로 등록했는데 1개는 영수증 구입) 남은 수량만큼 등록 수량을 줄인다 —
+    #   1회용 재고라 남은 몫은 실제로 없는 물건이다
+    for l in conn.execute("SELECT id, owner, qty_left FROM inventory_lots WHERE memo LIKE ? AND qty_left>0 "
+                          "AND qty_left<qty_in AND status='ACTIVE'",
+                          (f"{_sc.BORROW_LOT_MEMO}%주문 {o}",)).fetchall():
+        conn.execute("UPDATE inventory_lots SET qty_in=qty_in-qty_left, qty_left=0 WHERE id=?", (l['id'],))
+        eff.append(('stock', str(l['owner']), -_i(l['qty_left'])))
     for l in conn.execute("SELECT id, owner, qty_in FROM inventory_lots WHERE memo LIKE ? AND qty_left=qty_in "
                           "AND id NOT IN (SELECT lot_id FROM inventory_moves)",
                           (f"{_sc.BORROW_LOT_MEMO}%주문 {o}",)).fetchall():
