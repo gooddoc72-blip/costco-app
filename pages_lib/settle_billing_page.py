@@ -212,6 +212,8 @@ def _tab_day(USERNAME, dmap):
                          expanded=True):
             _user_deposit_section(_su, _sn, date(2000, 1, 1), date.today())
 
+    _day_stock_credits(ds, dmap)
+
     _render_items_detail(ds, invs, dmap, ded=_ded, by=USERNAME)
 
     # ── 청구 전 초기화 ──────────────────────────────────────
@@ -307,6 +309,43 @@ def _tab_day(USERNAME, dmap):
                 if c1.button("취소", key=f"sb_unpay_{ds}_{_u}"):
                     _unpay(ds, _u, _isdep, USERNAME, _ded.get(_u, 0))
                     st.rerun()
+
+
+def _day_stock_credits(ds, dmap):
+    """그날 남의 재고·빌려 출고한 주문 → 재고 보유자 예치금 적립을 보여 준다."""
+    try:
+        rows = _dep.stock_credits_for_day(ds)
+    except Exception as e:
+        st.caption(f"재고 보유자 적립을 못 읽었습니다: {e}")
+        return
+    if not rows:
+        return
+    _bad = [r for r in rows if r['net'] != r['billed']]
+    _by = {}
+    for r in rows:
+        _by[r['owner']] = _by.get(r['owner'], 0) + r['net']
+    _head = " · ".join(f"{dmap.get(o, o)} {fmt(v)}원" for o, v in _by.items())
+    with st.expander(f"📦 재고 보유자 적립 ({len(rows)}건) — {_head}"
+                     + (f" · ⚠️ 확인 {len(_bad)}건" if _bad else ""), expanded=bool(_bad)):
+        st.caption("이 날 정산에서 **다른 사람 재고를 쓰거나 빌려 출고한 주문**입니다. "
+                   "판매자에게 청구한 금액이 그 재고 보유자 예치금에 적립됩니다.")
+        st.dataframe(pd.DataFrame([{
+            '확인': '✅' if r['net'] == r['billed'] else ('⚠️ 적립 없음' if r['net'] <= 0
+                                                       else '⚠️ 금액 다름'),
+            '재고 보유자': dmap.get(r['owner'], r['owner']),
+            '판매자': dmap.get(r['seller'], r['seller']),
+            '품목': r['product'],
+            '수량': r['qty'],
+            '청구액': r['billed'],
+            '적립액': r['net'],
+            '주문번호': r['order_no'],
+        } for r in rows]), use_container_width=True, hide_index=True,
+            column_config={k: st.column_config.NumberColumn(k, format='%d')
+                           for k in ('청구액', '적립액')})
+        if _bad:
+            st.caption("⚠️ 줄은 **사용자별 › 보유자 › 📜 예치 내역 › 🛠 재고 판매 적립 바로잡기**에서 "
+                       "맞출 수 있습니다. 영수증과 재고로 나눈 주문은 청구액에 영수증 몫이 섞여 "
+                       "금액 다름이 정상일 수 있습니다.")
 
 
 _PERIODS = ["최근 7일", "최근 30일", "이번 달", "지난달", "최근 90일", "직접 지정"]

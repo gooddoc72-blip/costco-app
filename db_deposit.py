@@ -496,6 +496,66 @@ def stock_credit(owner, amount, order_no, memo, settle_date='', by=''):
         conn.close()
 
 
+def stock_credits_for_day(settle_date):
+    """그날 정산에서 남의 재고를 쓴(본인 재고 아님·빌려 출고) 주문 → 보유자 적립 현황.
+
+    두 곳에서 모은다 — ① 그날 정산으로 넣은 적립 행(settle_date) ② 그날 정산 품목 중
+    보유자가 판매자와 다른 줄(stock_owner, 또는 '빌린 재고 · 이름 (아이디)' 메모).
+    반환: [{'owner','order_no','seller','product','qty','billed','net'}]
+      billed=그 주문으로 판매자에게 청구한 금액(정산 품목 합), net=지금 적립 합(적립−취소+정정)
+    """
+    ds = str(settle_date)
+    conn = _conn()
+    ensure(conn)
+    try:
+        out = {}
+        for r in conn.execute("SELECT username, memo FROM deposit_ledger WHERE kind='stock_credit' "
+                              "AND settle_date=? AND amount>0", (ds,)).fetchall():
+            m = re.search(r"\[주문 ([^\]]+)\]", str(r['memo'] or ''))
+            if m:
+                out.setdefault((str(r['username']), m.group(1).strip()),
+                               {'seller': '', 'product': '', 'qty': 0, 'billed': 0})
+        try:
+            items = conn.execute("SELECT username, order_no, product_name, qty, amount, "
+                                 "COALESCE(stock_owner,'') stock_owner, COALESCE(memo,'') memo "
+                                 "FROM settle_item WHERE settle_date=?", (ds,)).fetchall()
+        except Exception:
+            items = []
+        for r in items:
+            _o = str(r['order_no'] or '').strip()
+            if not _o:
+                continue
+            _ow = str(r['stock_owner'] or '').strip()
+            if not _ow:
+                m = re.search(r"빌린 재고 · [^(]*\(([^)]+)\)", str(r['memo'] or ''))
+                _ow = m.group(1).strip() if m else ''
+            if not _ow or _ow == str(r['username']):
+                continue
+            d = out.setdefault((_ow, _o), {'seller': '', 'product': '', 'qty': 0, 'billed': 0})
+            d['seller'] = d['seller'] or str(r['username'])
+            d['product'] = d['product'] or str(r['product_name'] or '')
+            d['qty'] += _i(r['qty']) or 1
+            d['billed'] += _i(r['amount'])
+        res = []
+        for (ow, o), d in out.items():
+            if not d['seller']:
+                # 정산 품목에서 못 찾은 적립(그 뒤 품목이 바뀜) — 메모에서 판매자·품목을 읽는다
+                r = conn.execute("SELECT memo FROM deposit_ledger WHERE username=? AND "
+                                 "kind='stock_credit' AND amount>0 AND memo LIKE ? ORDER BY id LIMIT 1",
+                                 (ow, f"%[주문 {o}]%")).fetchone()
+                _m = str(r['memo'] or '') if r else ''
+                m = re.search(r"판매자 (\S+)", _m)
+                d['seller'] = m.group(1) if m else ''
+                m = re.search(r"재고 판매 적립 · (.*?) \d+개 ·", _m)
+                d['product'] = m.group(1).strip() if m else ''
+            res.append({'owner': ow, 'order_no': o, 'seller': d['seller'],
+                        'product': d['product'], 'qty': d['qty'], 'billed': d['billed'],
+                        'net': _stock_credit_net(conn, ow, o)})
+        return sorted(res, key=lambda x: (x['owner'], x['seller'], x['order_no']))
+    finally:
+        conn.close()
+
+
 def stock_credit_orders(owner):
     """보유자 한 사람의 재고 판매 적립을 주문별로 묶는다 — 바로잡기 화면용.
 
