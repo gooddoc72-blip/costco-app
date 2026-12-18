@@ -431,6 +431,81 @@ def _render_benefit_section(USERNAME, api_id, api_secret):
                 st.json(_cb or {"(비어 있음)": "혜택 미설정"})
 
 
+def _render_costco_audit(USERNAME):
+    """코스트코 번호 점검·자동 등록 — 번호가 빈 상품은 채우고, 다른 상품 번호가 붙은 것은 고친다.
+
+    주문을 받을 때 상품DB의 코스트코번호가 주문에 그대로 박혀 영수증과 맞춰진다. 네이버 상품을
+    복사·재활용하면 옛 번호가 남아 전혀 다른 상품이 영수증에 붙었다(12/17 그릭요거트↔블루베리,
+    길리안↔메르시). 무겁게 도는 점검이라 버튼을 눌렀을 때만 돈다.
+    """
+    import pandas as _pd6
+    _sk = f"pdb_audit_{USERNAME}"
+    with st.expander("🧪 코스트코 번호 점검·자동 등록 — 번호 없는 상품 채우기 · 다른 상품 번호 고치기",
+                     expanded=bool(st.session_state.get(_sk))):
+        st.caption("주문에 붙는 코스트코 번호는 **이 상품DB 번호**에서 옵니다. 번호가 틀리면 영수증 정산에서 "
+                   "전혀 다른 상품과 맞춰지고, 비어 있으면 이름으로 추정합니다. "
+                   "**확실한 추천(정산 이력·이름 일치 높음)은 미리 체크**돼 있습니다.")
+        if st.button("🔍 점검 실행", key=f"pdb_audit_go_{USERNAME}"):
+            from db_products import audit_costco_numbers as _aud
+            with st.spinner("상품명과 코스트코 번호를 대조하는 중… (상품이 많으면 1분 가까이 걸립니다)"):
+                try:
+                    st.session_state[_sk] = _aud(USERNAME)
+                except Exception as _e:
+                    st.error(f"점검 실패: {str(_e)[:160]}")
+                    st.session_state[_sk] = []
+            st.session_state[_sk + "_ran"] = True
+        rows = st.session_state.get(_sk) or []
+        if not rows:
+            if st.session_state.get(_sk + "_ran"):
+                st.success("✅ 고칠 것이 없습니다 — 번호가 빈 상품에 추천할 번호가 없고, 의심 번호도 없습니다.")
+            return
+        _ns = sum(1 for r in rows if r['kind'] == 'suspect')
+        _nm = len(rows) - _ns
+        st.markdown(f"**🔀 번호 의심 {_ns}건 · ➕ 번호 없음(추천 있음) {_nm}건**")
+        _df = _pd6.DataFrame([{
+            '적용': bool(r['sure']),
+            '판정': '🔀 번호 의심' if r['kind'] == 'suspect' else '➕ 번호 없음',
+            '내 상품명': r['name'][:40],
+            '네이버번호': r['naver_no'] or r['origin_no'],
+            '지금 번호': r['cur'],
+            '지금 번호 상품': (r['cur_name'] or '')[:24],
+            '새 번호': r['sug'],
+            '새 번호 상품': (r['sug_name'] or '')[:24],
+            '근거': r['sug_src'] or ('추천 없음 — 새 번호를 직접 적으세요' if r['kind'] == 'suspect' else ''),
+            '_id': r['id'],
+        } for r in rows])
+        _ed = st.data_editor(
+            _df, hide_index=True, use_container_width=True, key=f"pdb_audit_ed_{USERNAME}_{len(rows)}",
+            disabled=['판정', '내 상품명', '네이버번호', '지금 번호', '지금 번호 상품', '새 번호 상품', '근거'],
+            column_config={'적용': st.column_config.CheckboxColumn('적용'),
+                           '새 번호': st.column_config.TextColumn(
+                               '새 번호', help='추천이 틀렸거나 없으면 맞는 코스트코 번호를 직접 적으세요'),
+                           '_id': None})
+        _pick = [r for r in _ed.to_dict('records')
+                 if r.get('적용') and str(r.get('새 번호') or '').strip()
+                 and str(r.get('새 번호') or '').strip() != str(r.get('지금 번호') or '').strip()]
+        st.caption("🔀 번호 의심은 **상품명과 그 번호의 코스트코 상품명이 전혀 다른** 것입니다 — 네이버 상품을 "
+                   "복사하거나 다른 상품으로 바꿔 팔면서 옛 번호가 남은 경우가 많습니다. 실제로 같은 상품이면 "
+                   "체크하지 마세요. 바꾼 번호는 **다음 주문부터** 적용되고, 이미 받은 주문은 영수증 정산에서 고칩니다.")
+        if st.button(f"✅ 체크한 {len(_pick)}건 번호 등록", key=f"pdb_audit_apply_{USERNAME}",
+                     type="primary", disabled=not _pick):
+            from db_products import set_costco_number as _setc
+            _n = 0
+            for r in _pick:
+                try:
+                    _n += _setc(USERNAME, int(r['_id']), str(r['새 번호']).strip(), by=USERNAME)
+                except Exception:
+                    pass
+            try:
+                invalidate_data_cache()
+            except Exception:
+                pass
+            _done = {int(r['_id']) for r in _pick}
+            st.session_state[_sk] = [r for r in rows if int(r['id'] or 0) not in _done]
+            st.success(f"✅ {_n}개 상품의 코스트코 번호를 등록했습니다.")
+            st.rerun()
+
+
 def _render_option_map(USERNAME, IS_ADMIN):
     """🏷 옵션별 코스트코 상품번호 — 한 리스팅에 여러 상품이 묶인 경우.
 
@@ -1294,6 +1369,9 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                         pass
                     st.success(f"✅ {_n}개 상품에 코스트코 번호를 연결했습니다.")
                     st.rerun()
+
+        # ── 🧪 코스트코 번호 점검·자동 등록 ──
+        _render_costco_audit(USERNAME)
 
         # ── 옵션별 코스트코번호 매핑 ──
         _render_option_map(USERNAME, IS_ADMIN)

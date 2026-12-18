@@ -1609,6 +1609,199 @@ def suggest_costco_links(username):
     return out
 
 
+def _settle_history_numbers(username):
+    """정산 이력: 네이버번호 → {코스트코번호: 횟수} (영수증·재고 출고로 확인된 것)."""
+    hist = {}
+    try:
+        a = get_auth_db()
+        try:
+            for r in a.execute(
+                    "SELECT naver_no, product_no FROM settle_item WHERE username=? "
+                    "AND source IN ('receipt','stock') AND TRIM(COALESCE(naver_no,''))<>'' "
+                    "AND TRIM(COALESCE(product_no,''))<>''", (str(username),)):
+                d = hist.setdefault(str(r[0]).strip(), {})
+                d[str(r[1]).strip()] = d.get(str(r[1]).strip(), 0) + 1
+        finally:
+            a.close()
+    except Exception:
+        pass
+    return hist
+
+
+def audit_costco_numbers(username, name_match=True):
+    """내 상품DB 코스트코번호 점검 — ① 번호가 빈 상품 ② 번호가 다른 상품 것 같은 상품.
+
+    번호 의심: 상품명이 그 번호의 공유DB 상품명과 전혀 다르고(점수 0.1 미만),
+      같은 번호를 단 내 다른 상품은 이름이 맞거나 / 정산 이력·이름으로 다른 번호가 나오거나 /
+      영수증 영문 이름을 한글로 바꿀 수 있는 품목(BLUEBERRIES→블루베리)일 때.
+      (12/17 김미진 그릭요거트에 블루베리 722573, 고영부 길리안에 메르시 633320 — 네이버
+       상품을 복사·재활용하며 옛 번호가 남았다)
+    추천 번호: 정산 이력에서 하나로 정해지는 번호 > 공유DB 이름 일치(엄격 기준).
+    반환: [{id, naver_no, origin_no, name, cur, cur_name, kind, sug, sug_name, sug_src, sure}]
+      kind: 'missing' | 'suspect',  sure: 추천을 그대로 넣어도 될 만큼 확실한가
+    """
+    import re as _re
+    from services import (is_costco_pno, name_score, RECEIPT_EN_KO, ko_alias, is_pallet_name,
+                          _combined_match_score, NAME_MATCH_MIN_COMBINED)
+    shared = get_shared_products() or []
+    # 이름 추천은 공유DB 전체를 매번 훑으면 상품 수백 개 × 수천 개라 몇 분 걸린다 —
+    #   낱말이 하나라도 겹치는 공유 상품만 후보로 넘긴다(너무 흔한 낱말은 빼고)
+    def _toks(t):
+        return set(_re.findall(r'[가-힣]{2,}|[A-Za-z]{3,}', str(t or '').lower()))
+    _inv = {}
+    for _i, sp in enumerate(shared):
+        _tk = set()
+        for f in (sp.get('costco_name'), sp.get('match_keyword')):
+            _tk |= _toks(f) | _toks(ko_alias(str(f or '')))
+        for w in _tk:
+            _inv.setdefault(w, []).append(_i)
+    _common = {w for w, l in _inv.items() if len(l) > max(60, len(shared) // 20)}
+
+    def _cands(name):
+        ix = set()
+        for w in (_toks(name) | _toks(ko_alias(name))) - _common:
+            ix.update(_inv.get(w, ()))
+        return [shared[i] for i in sorted(ix)]
+    ref = {}
+    for sp in shared:
+        _pn = str(sp.get('product_no') or '').strip()
+        if _pn:
+            ref.setdefault(_pn, []).extend(
+                [x for x in (sp.get('costco_name'), sp.get('match_keyword')) if x])
+    hist = _settle_history_numbers(username)
+    prods = get_all_products(username)
+
+    def _nm(p):
+        return str(p.get('store_product_name') or p.get('costco_name') or p.get('match_keyword') or '')
+
+    def _cur(p):
+        _pn = str(p.get('product_no') or '').strip()
+        _ch = str(p.get('naver_channel_pno') or '').strip()
+        _or = str(p.get('naver_origin_pno') or '').strip()
+        return _pn if (_pn and _pn not in (_ch, _or) and is_costco_pno(_pn)) else ''
+
+    def _score(name, cno):
+        return max([name_score(name, r)[0] for r in ref.get(cno, [])] or [0.0])
+
+    by_no = {}
+    for p in prods:
+        c = _cur(p)
+        if c:
+            by_no.setdefault(c, []).append(p)
+
+    def _suggest(p, exclude=''):
+        _ks = {str(p.get('naver_channel_pno') or '').strip(), str(p.get('naver_origin_pno') or '').strip()} - {''}
+        cand = {}
+        for k in _ks:
+            for c, n in (hist.get(k) or {}).items():
+                if c != exclude:
+                    cand[c] = cand.get(c, 0) + n
+        if len(cand) == 1:
+            (c, n), = cand.items()
+            return c, f"정산 이력 {n}회", True
+        if not name_match:
+            return '', '', False
+        try:
+            # services.match_shared_product와 같은 기준(토큰 0.5 이상 + 종합 0.30 이상)
+            #   — 그 함수는 목록 id로 색인을 캐시해, 임시 후보 목록을 넘기면 캐시를 흐린다
+            _n0 = _nm(p)
+            m, sc, _cn = None, 0.0, ''
+            for sp in _cands(_n0):
+                if is_pallet_name(sp.get('costco_name') or '') and not is_pallet_name(_n0):
+                    continue
+                for f in ('match_keyword', 'costco_name'):
+                    _v, _u = name_score(_n0, sp.get(f) or '')
+                    if _v > sc:
+                        m, sc, _cn = sp, _v, _u
+            if not (m is not None and sc >= 0.5
+                    and _combined_match_score(_n0, _cn)['total'] >= NAME_MATCH_MIN_COMBINED):
+                m = None
+        except Exception:
+            m, sc = None, 0.0
+        c = str((m or {}).get('product_no') or '').strip()
+        if c and c != exclude and is_costco_pno(c):
+            return c, f"이름 일치 {int(sc * 100)}%", sc >= 0.75
+        return '', '', False
+
+    out = []
+    for p in prods:
+        name = _nm(p)
+        if not name.strip():
+            continue
+        cur = _cur(p)
+        base = {'id': p.get('id'), 'naver_no': str(p.get('naver_channel_pno') or ''),
+                'origin_no': str(p.get('naver_origin_pno') or ''), 'name': name, 'cur': cur,
+                'cur_name': (ref.get(cur) or [''])[0] if cur else ''}
+        if not cur:
+            if not (base['naver_no'] or base['origin_no']):
+                continue              # 네이버에 안 올린 개인 행 — 주문에 쓰이지 않는다
+            c, src, sure = _suggest(p)
+            if c:
+                out.append(dict(base, kind='missing', sug=c, sug_name=(ref.get(c) or [''])[0],
+                                sug_src=src, sure=sure))
+            continue
+        if not ref.get(cur):
+            continue                  # 공유DB에 없는 번호 — 비교할 이름이 없다
+        if _score(name, cur) >= 0.1:
+            continue
+        others_ok = any(_score(_nm(q), cur) >= 0.3 and name_score(name, _nm(q))[0] < 0.2
+                        for q in by_no.get(cur, []) if q is not p)
+        tr = any(w.upper() in RECEIPT_EN_KO and w.upper() not in ('KS', 'KIRKLAND')
+                 for r in ref.get(cur, []) for w in _re.findall(r'[A-Za-z]+', r))
+        c, src, sure = _suggest(p, exclude=cur)
+        if others_ok or tr or c:
+            out.append(dict(base, kind='suspect', sug=c, sug_name=(ref.get(c) or [''])[0] if c else '',
+                            sug_src=src, sure=bool(c and sure)))
+    out.sort(key=lambda r: (r['kind'] != 'suspect', not r['sure'], r['name']))
+    return out
+
+
+def set_costco_number(username, product_id, costco_no, by=''):
+    """내 상품 한 줄의 코스트코번호를 바꾼다(빈 칸 채우기·틀린 번호 고치기).
+
+    공유 매핑표의 (이 사용자, 네이버번호) 줄도 같은 번호로 맞춘다 — 사람이 확인한 값이라
+    이름 추정(guess)·옛 값보다 앞선다. 반환: 바뀐 상품 행 수.
+    """
+    costco_no = str(costco_no or '').strip()
+    if not costco_no:
+        return 0
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    conn = get_user_db(username)
+    _ensure_products_columns(conn)
+    try:
+        r = conn.execute("SELECT naver_channel_pno, naver_origin_pno, store_product_name, costco_name "
+                         "FROM products WHERE id=?", (int(product_id),)).fetchone()
+        if not r:
+            return 0
+        n = conn.execute("UPDATE products SET product_no=?, updated_at=? WHERE id=?",
+                         (costco_no, now, int(product_id))).rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    ch, og = str(r['naver_channel_pno'] or '').strip(), str(r['naver_origin_pno'] or '').strip()
+    if ch or og:
+        try:
+            a = get_auth_db()
+            _ensure_shared_naver_map(a)
+            try:
+                a.execute(
+                    """INSERT INTO shared_naver_map (costco_pno, username, naver_pno, naver_origin_pno,
+                       product_name, updated_at, source) VALUES (?,?,?,?,?,?,'confirm')
+                       ON CONFLICT(username, naver_pno) DO UPDATE SET costco_pno=excluded.costco_pno,
+                       naver_origin_pno=excluded.naver_origin_pno, product_name=excluded.product_name,
+                       updated_at=excluded.updated_at, source='confirm'""",
+                    (costco_no, str(username), ch or og, og,
+                     str(r['store_product_name'] or r['costco_name'] or ''), now))
+                a.commit()
+            finally:
+                a.close()
+            import services
+            services.invalidate_shared_naver_map()
+        except Exception:
+            pass
+    return n
+
+
 def link_costco_to_naver(username, naver_no, costco_no):
     """영수증 매칭 시, 주문의 네이버번호(channel 또는 origin)로 제품 레코드를 찾아
     코스트코 상품번호를 채운다. (코스트코번호가 비어 있는 레코드만 — 기존값 보호)
