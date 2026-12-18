@@ -31,6 +31,26 @@ def _row(r):
     }
 
 
+def _delivery(r, x, info, date):
+    """배송 구분(today|normal|unknown)·발송기한·지연 여부를 x에 넣는다.
+
+    당일발송은 그날 안 나가면, 나머지는 발송기한 당일까지 안 나가면 지연이다.
+    구분도 기한도 모르면 late는 None — 문자 발송기가 저절로 보내지 않는다.
+    """
+    d = info.get(x["order_no"]) or {}
+    try:
+        due = d.get("due") or str(json.loads(r.get("raw_json") or "{}").get("발송기한") or "")[:10]
+    except ValueError:
+        due = ""
+    code = d.get("code") or ""
+    ordered = str(r.get("ordered_at") or r.get("order_date") or "")[:10]
+    today = code in ("TODAY", "TODAY_ARRIVAL") or (code == "OPTION_TODAY" and due and due <= ordered)
+    x["delivery"] = "today" if today else ("normal" if code or x["platform"] == "coupang" else "unknown")
+    x["due"] = due
+    x["late"] = True if today else (due <= date if due else None)
+    return x
+
+
 def _before_cutoff(r, date, cutoff_hour):
     """그날 발송했어야 할 주문인가. 주문시각을 모르면 수집시각으로, 둘 다 모르면 안내하지 않는다."""
     ts = str(r.get("ordered_at") or "")
@@ -102,7 +122,8 @@ def orders(date: str, response: Response, user: dict = Depends(require_login)):
         base = {**h, "order_no": d["order_no"], "recipient": h.get("recipient") or d.get("recipient"),
                 "product_name": h.get("product_name") or d.get("product_name")}
         shipped.append({**_row(base), "tracking_no": d.get("tracking_no") or "", "courier": d.get("courier") or ""})
-    unshipped = [_row(r) for r in active
+    info = db.get_order_delivery(u)
+    unshipped = [_delivery(r, _row(r), info, date) for r in active
                  if str(r["order_no"]) not in sent and _before_cutoff(r, date, cutoff)]
     missing = [x for x in shipped + unshipped if not x["phone"]]
     contacts = db.get_order_contacts(u, [x["order_no"] for x in missing])

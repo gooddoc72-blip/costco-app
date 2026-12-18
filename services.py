@@ -1653,6 +1653,11 @@ def sync_active_order_status(username, client_id, client_secret):
         rows, _nerr = _na.fetch_order_details_by_ids(client_id, client_secret, nv_ids)
         if _nerr and not rows:
             err = _nerr
+        try:
+            from db import save_order_delivery as _sod
+            _sod(username, rows)      # 실제 배송 구분·발송기한(발송지연 처리로 늘어난 기한 포함)
+        except Exception:
+            pass
         for r in (rows or []):
             ono = str(r.get('상품주문번호', '') or '')
             stt = str(r.get('주문상태', '') or '')

@@ -404,6 +404,43 @@ def get_order_contacts(username, order_nos):
     return out
 
 
+def _upsert_delivery(conn, order_no, code, due):
+    """배송 구분·발송기한 저장. 빈 값은 있던 값을 지우지 않는다."""
+    if not order_no or not (code or due):
+        return
+    conn.execute("""CREATE TABLE IF NOT EXISTS order_delivery (
+                        order_no TEXT PRIMARY KEY, code TEXT DEFAULT '', due TEXT DEFAULT '')""")
+    conn.execute("""INSERT INTO order_delivery (order_no, code, due) VALUES (?,?,?)
+                    ON CONFLICT(order_no) DO UPDATE SET
+                        code = COALESCE(NULLIF(excluded.code, ''), order_delivery.code),
+                        due  = COALESCE(NULLIF(excluded.due, ''),  order_delivery.due)""",
+                 (order_no, code, due[:10]))
+
+
+def save_order_delivery(username, rows):
+    """fetch_order_details_by_ids 결과에서 배송 구분·발송기한만 저장한다."""
+    conn = get_user_db(username)
+    try:
+        for r in rows or []:
+            _upsert_delivery(conn, str(r.get('상품주문번호') or ''), str(r.get('배송구분코드') or ''),
+                             str(r.get('발송기한') or ''))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_order_delivery(username):
+    """{order_no: {'code', 'due'}}"""
+    conn = get_user_db(username)
+    try:
+        return {str(r['order_no']): {'code': r['code'] or '', 'due': r['due'] or ''}
+                for r in conn.execute("SELECT order_no, code, due FROM order_delivery")}
+    except Exception:
+        return {}          # 아직 저장된 적 없는 사용자
+    finally:
+        conn.close()
+
+
 def save_order_history(username, full_df, cost_df=None):
     import hashlib as _hl
     import pandas as pd
@@ -508,6 +545,8 @@ def save_order_history(username, full_df, cost_df=None):
                  str(r.get('택배사', '') or ''), cost_price, profit, now, raw_json_str,
                  ordered_at))
             saved += 1
+            _upsert_delivery(conn, order_no, _s(r.get('배송구분코드')),
+                             _s(r.get('발송기한')) or _s(r.get('출고예정일')))
             _phone = _s(r.get('고객연락처'))
             if _phone:
                 _ensure_contacts_table(conn)

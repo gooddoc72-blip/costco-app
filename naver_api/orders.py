@@ -778,6 +778,8 @@ def fetch_order_details_by_ids(client_id, client_secret, order_ids):
                 d = {col: "" for col in naver_columns}
                 d.update({
                     "상품주문번호": po.get("productOrderId", ""),
+                    # 네이버가 준 실제 배송 구분(TODAY·NORMAL…). 아래 '배송속성'은 엑셀 양식용 고정값이다.
+                    "배송구분코드": str(po.get("deliveryAttributeType") or ""),
                     "주문번호": o.get("orderId", ""),
                     "배송속성": "당일발송",
                     "배송방법": "택배,등기,소포",

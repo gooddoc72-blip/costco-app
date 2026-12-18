@@ -323,6 +323,8 @@ def _parse_order_and_excel(order: dict, seq_no: int) -> tuple:
             # 고객 안내 문자용. '수취인연락처1'로 담으면 raw_json이 새로 기록돼
             # 송장 엑셀 출력이 달라지므로 다른 이름을 쓴다(order_contacts에만 저장).
             "고객연락처":   recv_phone,
+            "출고예정일":   str(order.get("shippingDueDate") or item.get("plannedShippingDate")
+                                or item.get("estimatedShippingDate") or "")[:10],
             "상품명":       item_name,
             "옵션정보":     item.get("externalVendorSkuCode") or "",
             "수량":         qty,
