@@ -395,3 +395,8 @@ app.include_router(_nreg_router)
 # ── 상품별 발송조회 (새 화면 /m/dispatch-search 백엔드, 읽기 전용) ──
 from api.dispatch_search import router as _dsearch_router  # noqa: E402
 app.include_router(_dsearch_router)
+
+
+# ── 고객 안내 문자 대상 조회·상태 확인(PC 문자 발송기) ──
+from api.customer_notice import router as _notice_router  # noqa: E402
+app.include_router(_notice_router)

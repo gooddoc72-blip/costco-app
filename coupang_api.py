@@ -320,6 +320,9 @@ def _parse_order_and_excel(order: dict, seq_no: int) -> tuple:
             # (clglobal0919는 8/20 이후 586건 중 580건이 번호 없음)
             "상품번호":     _item_id,
             "수취인명":     recv_name,
+            # 고객 안내 문자용. '수취인연락처1'로 담으면 raw_json이 새로 기록돼
+            # 송장 엑셀 출력이 달라지므로 다른 이름을 쓴다(order_contacts에만 저장).
+            "고객연락처":   recv_phone,
             "상품명":       item_name,
             "옵션정보":     item.get("externalVendorSkuCode") or "",
             "수량":         qty,

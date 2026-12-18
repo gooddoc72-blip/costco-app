@@ -380,6 +380,30 @@ def get_orders_by_order_ids(username, order_ids):
     return out
 
 
+def _ensure_contacts_table(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS order_contacts (
+                        order_no TEXT PRIMARY KEY,
+                        phone    TEXT NOT NULL
+                    )""")
+
+
+def get_order_contacts(username, order_nos):
+    """주문번호별 고객 연락처(쿠팡처럼 raw_json에 연락처가 없는 주문). {order_no: phone}"""
+    onos = [str(o) for o in (order_nos or [])]
+    out = {}
+    conn = get_user_db(username)
+    try:
+        _ensure_contacts_table(conn)
+        for i in range(0, len(onos), 900):
+            part = onos[i:i + 900]
+            for r in conn.execute("SELECT order_no, phone FROM order_contacts WHERE order_no IN (%s)"
+                                  % ",".join("?" * len(part)), part):
+                out[str(r["order_no"])] = str(r["phone"])
+    finally:
+        conn.close()
+    return out
+
+
 def save_order_history(username, full_df, cost_df=None):
     import hashlib as _hl
     import pandas as pd
@@ -484,6 +508,11 @@ def save_order_history(username, full_df, cost_df=None):
                  str(r.get('택배사', '') or ''), cost_price, profit, now, raw_json_str,
                  ordered_at))
             saved += 1
+            _phone = _s(r.get('고객연락처'))
+            if _phone:
+                _ensure_contacts_table(conn)
+                conn.execute("INSERT OR REPLACE INTO order_contacts (order_no, phone) VALUES (?,?)",
+                             (order_no, _phone))
         except Exception:
             pass
     conn.commit()

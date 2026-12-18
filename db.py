@@ -72,6 +72,7 @@ from db_orders import (
     save_order_history,
     ACTIVE_ORDER_STATUSES,
     get_active_orders,
+    get_order_contacts,
     delete_orders_from_history,
     get_excluded_order_nos,
     get_excluded_orders,
