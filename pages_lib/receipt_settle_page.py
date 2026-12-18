@@ -1,6 +1,7 @@
 """🧾 영수증 정산 (관리자) — 코스트코 영수증을 각 사용자 주문에 자동배치하고
 각 주문 구입가에 실단가를 반영 + 사용자별 정산표 생성."""
 import hashlib
+import re
 import time
 from datetime import date, datetime, timedelta
 
@@ -1592,6 +1593,38 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                         f"⚠️ 영수증 {_o['units_in']} · 주문 {_o['units_used']}")
         except Exception:
             pass
+        # 번호가 잘못 붙은 주문 — 같은 영수증 번호에 붙은 주문 중 영수증 품목과 이름이
+        #   전혀 다르고, 이름이 맞는 다른 주문과도 다른 것(12/17 김미진 그릭요거트 3건이
+        #   722573 블루베리에 붙어 배치 상세·배정 대기 두 곳이 같이 안 맞았다)
+        _sus = {}
+        try:
+            from services import name_score as _nsc2, RECEIPT_EN_KO as _EK
+            _rname = {_n(x.get('상품번호')): str(x.get('상품명') or '')
+                      for x in (receipt_items or []) if _n(x.get('상품번호'))}
+            _grp = {}
+            for r in rows:
+                _c = _n(r.get('costco_no'))
+                if _c in _rname:
+                    _grp.setdefault(_c, []).append(r)
+            for _c, _rs_g in _grp.items():
+                _sc_g = [_nsc2(str(r.get('product_name') or ''), _rname[_c])[0] for r in _rs_g]
+                _good = [r for r, v in zip(_rs_g, _sc_g) if v >= 0.3]
+                # 이름이 맞는 주문이 하나도 없어도, 영수증 영문 이름을 한글로 바꿀 수 있는
+                #   품목(BLUEBERRIES→블루베리)인데 0점이면 다른 상품이 붙은 것이다
+                _tr = any(w.upper() in _EK and w.upper() not in ('KS', 'KIRKLAND')
+                          for w in re.findall(r'[A-Za-z]+', _rname[_c]))
+                for r, v in zip(_rs_g, _sc_g):
+                    if v >= 0.1 or not (_good or _tr):
+                        continue
+                    _nm = str(r.get('product_name') or '')
+                    if all(_nsc2(_nm, str(g.get('product_name') or ''))[0] < 0.2 for g in _good):
+                        _sus[(r.get('username'), r.get('order_no'))] = _rname[_c]
+        except Exception:
+            _sus = {}
+        _n_ovf = len(_ov_keys)
+        for _k9, _rn9 in _sus.items():
+            _ov_keys[_k9] = (f"🔀 번호 의심(영수증 {_rn9[:14]})"
+                             + (" · " + _ov_keys[_k9] if _k9 in _ov_keys else ""))
         _ok_set = st.session_state.setdefault('rs_ov_ok', set())
         _ov_left = [k for k in _ov_keys if k not in _ok_set]
         alloc['_ov_left'] = len(_ov_left)
@@ -1601,9 +1634,20 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
             # 빈 값('')은 표에서 None으로 보여 무슨 뜻인지 몰랐다 — 글자로 둔다
             _KEEP, _OKV, _TOSTK, _CUT = ('— 그대로 —', '✅ 영수증가로 청구', '📦 재고에서 나감',
                                          '✂️ 끊기(이번 청구 제외)')
+            if _sus:
+                _sus_l = [r for r in rows if (r.get('username'), r.get('order_no')) in _sus]
+                st.error(
+                    f"🔀 **번호가 잘못 붙은 것 같은 주문 {len(_sus)}건** — 주문 상품과 영수증 품목 이름이 "
+                    "전혀 다릅니다. 이것 때문에 '산 것보다 많이 나감'과 배정 대기 마이너스가 같이 생깁니다. "
+                    "**✂️ 끊기**로 적용하면 아래 **영수증에 없는 발송건**으로 가니, 거기서 **재고 상품번호**를 "
+                    "실제 상품 번호로 고쳐 처리하세요. 그 판매자 **상품DB의 코스트코번호**도 고쳐야 다음에 "
+                    "또 안 생깁니다.\n\n" + "\n".join(
+                        f"- {dmap.get(r['username'], r['username'])} · {str(r.get('product_name') or '')[:30]} "
+                        f"→ {r.get('costco_no')} 「{_sus[(r.get('username'), r.get('order_no'))][:20]}」"
+                        for r in _sus_l[:12]))
             if _ov_keys:
                 st.warning(
-                    f"⚠️ **영수증에 산 것보다 많이 나간 주문 {len(_ov_keys)}건** — `확인` 칸 표시. "
+                    f"⚠️ **영수증에 산 것보다 많이 나간 주문 {_n_ovf}건** — `확인` 칸 표시. "
                     "**처리** 칸에서 하나씩 정하세요. 정하기 전에는 정산 요청이 안 됩니다.\n\n"
                     "- ✅ **영수증가로 청구** — 그날 산 물건이 맞다\n"
                     "- 📦 **재고에서 나감** — 본인·다른 사용자 재고에서 나갔다. 아래 "
@@ -3185,12 +3229,21 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
                     "붙여 원래 주문과 따로 청구합니다. **실제로 나간 상품이 상품명과 다르면 "
                     "'재고 상품번호'를 고치고**(예: 블루베리 주문에 그릭요거트 → 599369) 보유자를 고르세요. "
                     "청구할 게 아니면 🚫 청구 안 함.")
+        # 같은 처리를 여러 건에 — 처리 방식 고르고 체크하고 한 번에 (12/18 더블루샾 24건)
+        _UB_OWN = '📦 판매자 본인 재고에서 나감 (이미 낸 재고는 0원)'
+        _UB_AUTO = '📦 재고 출고 (자동: 재고 많은 사람)'
+        _ub1, _ub2 = st.columns([2, 1.3])
+        _ub_how = _ub1.selectbox("① 일괄 처리 방식 → ② 표 맨 앞 '선택' 칸 체크 → ③ 아래 적용 버튼",
+                                 [_UB_OWN, _UB_AUTO, _SKIP], key=f"rs_um_bulk_h_{d_day}")
+        _ub2.write("")
+        _ub_all = _ub2.checkbox(f"☑️ {len(_un)}건 모두 체크", key=f"rs_um_all_{d_day}")
         _rows, _pn_of = [], []
         for _o in _un:
             _cno = _find_stock_pn(_o)
             _pn_of.append(_cno)
             _have = _stock.get(_cno) or {}
             _rows.append({
+                '선택': bool(_ub_all),
                 '처리': (_STK if (st.session_state.get('rs_um_pre') or {}).get(
                     (_o.get('username'), _o.get('order_no'))) == 'stock' else _NONE),
                 '판매자': dmap.get(str(_o.get('username') or ''),
@@ -3223,10 +3276,11 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
             })
         _ed = st.data_editor(
             pd.DataFrame(_rows), use_container_width=True, hide_index=True,
-            key=f"rs_um2_ed_{d_day}",
+            key=f"rs_um2_ed_{d_day}_{int(_ub_all)}",
             disabled=['판매자', '발송일', '주문번호', '수취인', '상품명', '재고 현황',
                       '참고·영수증가', '같은 물건 후보', '자동 금액'],
             column_config={
+                '선택': st.column_config.CheckboxColumn('선택', help='일괄 처리할 건을 체크'),
                 '처리': st.column_config.SelectboxColumn(
                     '처리', options=[_NONE, _LINK, _STK, _AMT, _SKIP], required=True,
                     help='이 발송건이 무엇이었는지 고르세요 — 코스트코가 직접 보낸 '
@@ -3260,6 +3314,27 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
             })
 
         _recs = _ed.to_dict('records')
+        # 체크한 건(처리 칸을 따로 안 고른 것)에 일괄 처리 방식을 넣는다
+        _ub_sel = [i for i, r in enumerate(_recs)
+                   if r.get('선택') and str(r.get('처리') or _NONE) == _NONE and i < len(_un)]
+        _ub_go = st.button(
+            (f"✔ ③ 체크한 {len(_ub_sel)}건을 「{_ub_how}」로 한 번에 처리해서 청구에 넣기"
+             if _ub_sel else "✔ ③ 표에서 '선택' 칸을 체크하면 한 번에 처리됩니다"),
+            key=f"rs_um_bulk_go_{d_day}", type="primary", disabled=not _ub_sel,
+            use_container_width=True)
+        if _ub_go:
+            for _i in _ub_sel:
+                _r = _recs[_i]
+                _me0 = str(_un[_i].get('username') or '')
+                if _ub_how == _SKIP:
+                    _r['처리'] = _SKIP
+                    continue
+                _r['처리'] = _STK
+                if _ub_how == _UB_OWN:
+                    if _me0 in _owners:
+                        _r['재고 보유자'] = _name_id(dmap, _me0)
+                    elif _me0 in _others:
+                        _r['재고 보유자'] = _name_id(dmap, _me0) + ' · 장부에 재고 없음'
         _rows_new, _row_idx, _zero, _no_ledger = [], [], 0, []
         _skip_keys = []
         for _i, _r in enumerate(_recs):
@@ -3418,7 +3493,7 @@ def _render_unmatched_panel(alloc, dmap, d_day, USERNAME, receipt_items):
         if _skip_keys:
             st.caption(f"🚫 {len(_skip_keys)}건은 **청구 안 함**으로 정리합니다 — 다음부터 "
                        "이월 목록에 뜨지 않습니다.")
-        if st.button(f"✅ {_tot_n}건 처리해서 청구에 넣기"
+        if _ub_go or st.button(f"✅ {_tot_n}건 처리해서 청구에 넣기"
                      + (f" · 🚫 {len(_skip_keys)}건 정리" if _skip_keys else ""),
                      key=f"rs_um2_apply_{d_day}", type="primary",
                      disabled=not (_tot_n or _skip_keys), use_container_width=True):
