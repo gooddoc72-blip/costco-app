@@ -561,9 +561,18 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 st.caption(f"⚙️ {_p['unavail_tip']}")
                 _plat_checked[_p["id"]] = False
 
+    # ── 아직 발송할 수 없어도 버튼은 미리 보여준다 (눌리지 않음) ─────────
+    for _p in _PLATFORMS:
+        if _p["available"] and (result_df is not None or not _plat_checked.get(_p["id"])):
+            continue
+        _wc1, _wc2, _wc3 = st.columns([2, 1, 4], vertical_alignment="center")
+        _wc1.markdown(f"**{_p['label']}**")
+        _wc2.button("🚀 발송처리", key=f"btn_wait_{_p['id']}", disabled=True, use_container_width=True)
+        _wc3.caption("택배사 파일을 올리면 누를 수 있습니다." if _p["available"] else f"⚙️ {_p['unavail_tip']}")
+
     # ── 데이터 없으면 안내 ───────────────────────────────────────────────
     if result_df is None:
-        st.info("위에서 택배사 파일을 업로드하면 발송처리 버튼이 활성화됩니다.")
+        st.info("맨 위 '택배사 파일 업로드'에 송장 파일을 올리면 발송처리 버튼을 누를 수 있습니다.")
     else:
         # ── 체크된 플랫폼별 발송 카드 ─────────────────────────────────
         for _p in _PLATFORMS:
