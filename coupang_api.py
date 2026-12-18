@@ -657,6 +657,8 @@ def test_connection(access_key: str, secret_key: str, vendor_id: str):
         access_key, secret_key, vendor_id, "ACCEPT", today, today
     )
     if err:
+        if "[403]" in err or "[401]" in err or "IP" in err.upper():
+            err += " → 쿠팡 Wing Open API 키의 IP 주소에 서버 IP 15.164.36.30 이 등록돼 있는지 확인하세요."
         return False, err
     return True, f"연결 성공 (오늘 ACCEPT 주문 {len(rows)}건 조회됨)"
 

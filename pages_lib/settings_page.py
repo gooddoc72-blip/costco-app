@@ -102,6 +102,8 @@ def _render_settings_content(USERNAME: str, _gs, IS_ADMIN: bool = False):
         key="cq_vendor_in",
     )
     st.caption("발급 방법: wing.coupang.com → 개발자 센터 → Open API → Access Key 발급")
+    st.info("📌 키 발급 화면의 **IP 주소** 칸에 코코비즈 서버 IP **15.164.36.30** 을 꼭 넣으세요. "
+            "집·매장 PC IP를 넣으면 연결 오류(403)가 납니다.")
 
     if st.button("쿠팡 API 저장", key="save_coupang"):
         set_setting(USERNAME, 'coupang_access_key', new_cq_access.strip())
