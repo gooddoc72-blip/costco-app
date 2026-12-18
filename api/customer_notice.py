@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 
 import db
 from api.stock import require_login
+from notice_texts import get_texts
 
 router = APIRouter(prefix="/api/notice", tags=["customer-notice"])
 
@@ -85,6 +86,13 @@ def sync(user: dict = Depends(require_login)):
     return _start(user, run)
 
 
+@router.get("/texts")
+def texts(response: Response, user: dict = Depends(require_login)):
+    """코코비즈에 저장한 안내 문구."""
+    response.headers["Cache-Control"] = "no-store"
+    return {"templates": get_texts(user["username"])}
+
+
 @router.get("/orders")
 def orders(date: str, response: Response, user: dict = Depends(require_login)):
     """date에 발송 처리된 주문과, 그날 나갔어야 하지만 아직 미발송인 주문."""
@@ -131,4 +139,4 @@ def orders(date: str, response: Response, user: dict = Depends(require_login)):
         x["phone"] = contacts.get(x["order_no"], "")
     return {"date": date, "cutoff_hour": cutoff, "dispatch_count": len(log),
             "last_dispatch_at": max((str(d.get("created_at") or "") for d in log), default=""),
-            "shipped": shipped, "unshipped": unshipped}
+            "shipped": shipped, "unshipped": unshipped, "templates": get_texts(u)}

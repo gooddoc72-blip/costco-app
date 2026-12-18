@@ -101,7 +101,7 @@ from pages_lib import (
     guide_page, settlement_page, cafe24_page, inventory_page,
     receipt_settle_page, billing_page, purchase_settle_page, my_purchase_page,
     settle_billing_page, self_receipt_page, margin_calc_page, trends_page, dispatch_search_page,
-    product_register_page,
+    product_register_page, order_sms_page,
 )
 
 # 페이지 모듈에 캐시 헬퍼 주입 (페이지 모듈이 동일한 캐시 인스턴스 공유)
@@ -550,6 +550,10 @@ def run_dispatch_search():
     dispatch_search_page.render(USERNAME, IS_ADMIN, settings)
 
 
+def run_order_sms():
+    order_sms_page.render(USERNAME, IS_ADMIN, settings)
+
+
 def run_purchase_settle():
     purchase_settle_page.render(USERNAME, IS_ADMIN, settings)
 
@@ -586,6 +590,7 @@ _pages = {
     ],
     "자동화": [
         st.Page(run_automation, title="자동화", icon=":material/smart_toy:"),
+        st.Page(run_order_sms,  title="고객 문자", icon=":material/sms:"),
     ],
     "설정": [
         st.Page(run_settings, title="설정", icon=":material/settings:"),
@@ -635,6 +640,12 @@ _TAB_TITLE = {
 }
 _title_to_page = {getattr(p, 'title', ''): p for _lst in _pages.values() for p in _lst}
 _pending_tab = st.session_state.pop('_pending_tab', None)
+# PC 문자 발송 프로그램이 여는 주소(/app/?menu=customer-sms). 로그인 처리 중 rerun에서 URL 경로는
+#   사라지고 query param만 남으므로 경로 대신 이 값으로 연다.
+if 'menu' in st.query_params:
+    if st.query_params['menu'] == 'customer-sms':
+        _pending_tab = "고객 문자"
+    del st.query_params['menu']
 if _pending_tab:
     _target_pg = _title_to_page.get(_TAB_TITLE.get(_pending_tab, _pending_tab))
     if _target_pg is not None:
