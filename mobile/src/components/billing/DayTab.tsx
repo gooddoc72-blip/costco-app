@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
-import { billing, DayResp, DayRow, ItemsResp } from '@/lib/client/billing';
+import { billing, DayCredit, DayResp, DayRow, ItemsResp } from '@/lib/client/billing';
+import ItemEditor, { ReceiptOriginalView } from './ItemEditor';
 import { num } from '@/lib/fmt';
 import InvoiceMoney from './InvoiceMoney';
 
@@ -64,6 +65,13 @@ export default function DayTab({ initialDay, onDayChange }: { initialDay?: strin
       try { const r = await billing.items(day, u); setItems(m => ({ ...m, [u]: r })); }
       catch (e: any) { setErr(e.message || String(e)); }
     }
+  };
+
+  const reloadUser = async (u: string, m: string) => {
+    setMsg(`✅ ${m}`);
+    await load(day);
+    try { const r = await billing.items(day, u); setItems({ [u]: r }); setOpen(u); }
+    catch (e: any) { setErr(e.message || String(e)); }
   };
 
   const run = async (label: string, confirmText: string, fn: () => Promise<string>) => {
@@ -125,6 +133,8 @@ export default function DayTab({ initialDay, onDayChange }: { initialDay?: strin
         </div>
       )}
 
+      {data && <DayCredits day={day} />}
+
       {!loading && data && rows.length === 0 && (
         <div className="bg-white rounded-xl p-6 text-center text-sm text-gray-500 border">
           {day} 정산 내역이 없습니다. 영수증 정산에서 그날 영수증을 매칭해 정산하세요.
@@ -154,7 +164,8 @@ export default function DayTab({ initialDay, onDayChange }: { initialDay?: strin
                   open={open === r.username} onOpen={() => openItems(r.username)} items={items[r.username]}
                   payAmt={payAmt[r.username]} onPayAmt={v => setPayAmt(m => ({ ...m, [r.username]: v }))}
                   showPayInput={sel.has(r.username) && r.status === 'billed'}
-                  onUnpay={() => doUnpay(r)} busy={busy} />
+                  onUnpay={() => doUnpay(r)} busy={busy} day={day}
+                  onEdited={m => reloadUser(r.username, m)} />
               ))}
             </tbody>
           </table>
@@ -184,6 +195,89 @@ export default function DayTab({ initialDay, onDayChange }: { initialDay?: strin
           </div>
         </div>
       )}
+
+      {rows.some(r => r.status === 'draft') && (
+        <ResetDrafts day={day} names={rows.filter(r => r.status === 'draft').map(r => r.name)}
+          kept={rows.filter(r => r.status !== 'draft').map(r => r.name)} onDone={m => { setMsg(`✅ ${m}`); load(day); }} />
+      )}
+    </div>
+  );
+}
+
+/** 📦 그날 남의 재고(빌려 출고 포함)를 쓴 주문 → 보유자 적립. 청구액과 적립액이 다르면 펼쳐 보인다. */
+function DayCredits({ day }: { day: string }) {
+  const [rows, setRows] = useState<DayCredit[] | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    setRows(null);
+    billing.dayCredits(day).then(r => { setRows(r.rows); setOpen(r.rows.some(x => x.net !== x.billed)); }).catch(() => setRows([]));
+  }, [day]);
+  if (!rows || !rows.length) return null;
+  const bad = rows.filter(x => x.net !== x.billed);
+  const by: Record<string, number> = {};
+  rows.forEach(x => { by[x.owner_name] = (by[x.owner_name] || 0) + x.net; });
+  return (
+    <div className={clsx('bg-white rounded-xl border p-3 text-sm', bad.length && 'border-amber-400')}>
+      <button onClick={() => setOpen(!open)} className="w-full text-left flex items-center gap-1">
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        📦 재고 보유자 적립 ({rows.length}건) — {Object.entries(by).map(([n, v]) => `${n} ${num(v)}원`).join(' · ')}
+        {bad.length > 0 && <span className="text-amber-700"> · ⚠️ 확인 {bad.length}건</span>}
+      </button>
+      {open && (
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-gray-50 text-gray-600"><tr>
+              <th className="p-1 text-left">확인</th><th className="p-1 text-left">재고 보유자</th><th className="p-1 text-left">판매자</th>
+              <th className="p-1 text-left">품목</th><th className="p-1 text-right">수량</th><th className="p-1 text-right">청구액</th>
+              <th className="p-1 text-right">적립액</th><th className="p-1 text-left">주문번호</th>
+            </tr></thead>
+            <tbody>
+              {rows.map(x => (
+                <tr key={x.owner + x.order_no} className={clsx('border-t', x.net !== x.billed && 'bg-amber-50')}>
+                  <td className="p-1 whitespace-nowrap">{x.net === x.billed ? '✅' : x.net <= 0 ? '⚠️ 적립 없음' : '⚠️ 금액 다름'}</td>
+                  <td className="p-1">{x.owner_name}</td><td className="p-1">{x.seller_name}</td>
+                  <td className="p-1">{x.product}</td><td className="p-1 text-right">{x.qty}</td>
+                  <td className="p-1 text-right">{num(x.billed)}</td><td className="p-1 text-right font-medium">{num(x.net)}</td>
+                  <td className="p-1 text-gray-500">{x.order_no}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {bad.length > 0 && (
+            <div className="text-xs text-amber-700 mt-1">⚠️ 줄은 💳 예치금 탭 › 그 보유자 › 🛠 재고 판매 적립 바로잡기에서 맞춥니다.</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 🗑 청구 전 초기화 — 청구 전(draft)만 지운다. 청구됨·입금완료는 남는다. */
+function ResetDrafts({ day, names, kept, onDone }: { day: string; names: string[]; kept: string[]; onDone: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const go = async () => {
+    setBusy(true); setErr('');
+    try { const r = await billing.resetDrafts(day); setOk(false); setOpen(false); onDone(`청구 전 정산 ${r.deleted}줄을 지웠습니다. 영수증 정산에서 다시 정산하세요.`); }
+    catch (e: any) { setErr(e.message || String(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="bg-white rounded-xl border p-3 text-sm">
+      <button onClick={() => setOpen(!open)} className="text-left flex items-center gap-1 text-gray-600">
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} 🗑 청구 전 초기화 (이 날 정산을 처음부터 다시 할 때)
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2 text-xs">
+          <div>지울 것 — 청구 전 {names.length}명: {names.join(', ')}</div>
+          {kept.length > 0 && <div className="text-gray-500">남는 것 — 청구됨·입금완료 {kept.length}명: {kept.join(', ')}</div>}
+          <label className="flex items-center gap-1"><input type="checkbox" checked={ok} onChange={e => setOk(e.target.checked)} />
+            {day} 청구 전 정산을 지우는 것을 확인했습니다</label>
+          <button disabled={!ok || busy} onClick={go} className="px-3 py-1.5 rounded border border-red-300 text-red-700 bg-white disabled:opacity-40">🗑 지우기</button>
+          {err && <div className="text-red-600">❌ {err}</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -191,7 +285,7 @@ export default function DayTab({ initialDay, onDayChange }: { initialDay?: strin
 function RowFrag(p: {
   r: DayRow; checked: boolean; onCheck: () => void; open: boolean; onOpen: () => void;
   items?: ItemsResp; payAmt?: number; onPayAmt: (v: number) => void; showPayInput: boolean;
-  onUnpay: () => void; busy: boolean;
+  onUnpay: () => void; busy: boolean; day: string; onEdited: (m: string) => void;
 }) {
   const { r } = p;
   return (
@@ -226,7 +320,7 @@ function RowFrag(p: {
       {p.open && (
         <tr className="border-t bg-gray-50">
           <td colSpan={10} className="p-2">
-            {!p.items ? <div className="text-xs text-gray-500 p-2">불러오는 중…</div> : <Items it={p.items} />}
+            {!p.items ? <div className="text-xs text-gray-500 p-2">불러오는 중…</div> : <Items it={p.items} day={p.day} username={r.username} onEdited={p.onEdited} />}
           </td>
         </tr>
       )}
@@ -234,40 +328,14 @@ function RowFrag(p: {
   );
 }
 
-function Items({ it }: { it: ItemsResp }) {
+function Items({ it, day, username, onEdited }: { it: ItemsResp; day: string; username: string; onEdited: (m: string) => void }) {
+  const [orig, setOrig] = useState(false);
   const nDisc = it.items.filter(x => x.discount_per_pack > 0).length;
   const saved = it.items.reduce((a, x) => a + x.discount_per_pack * x.qty, 0);
   const diff = it.goods_total - it.invoice_total;
   return (
     <div className="space-y-2">
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs bg-white rounded border">
-          <thead className="bg-gray-100 text-gray-600">
-            <tr>
-              <th className="p-1.5 text-left">근거</th><th className="p-1.5 text-left">상품명</th>
-              <th className="p-1.5 text-left">코스트코번호</th><th className="p-1.5 text-right">수량</th>
-              <th className="p-1.5 text-right">정가</th><th className="p-1.5 text-right">할인(팩당)</th>
-              <th className="p-1.5 text-right">팩단가</th><th className="p-1.5 text-right">금액</th>
-              <th className="p-1.5 text-left hidden md:table-cell">주문번호</th>
-            </tr>
-          </thead>
-          <tbody>
-            {it.items.map(x => (
-              <tr key={x.id} className="border-t">
-                <td className="p-1.5 whitespace-nowrap">{x.source}</td>
-                <td className="p-1.5 min-w-[180px]">{x.product_name}{x.memo && <span className="text-gray-400"> · {x.memo}</span>}</td>
-                <td className="p-1.5">{x.product_no}</td>
-                <td className="p-1.5 text-right">{x.qty}</td>
-                <td className="p-1.5 text-right">{x.list_price ? num(x.list_price) : '—'}</td>
-                <td className="p-1.5 text-right">{x.discount_per_pack ? num(x.discount_per_pack) : ''}</td>
-                <td className="p-1.5 text-right">{num(x.unit_price)}</td>
-                <td className="p-1.5 text-right font-medium">{num(x.amount)}</td>
-                <td className="p-1.5 text-gray-500 hidden md:table-cell">{x.order_no}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ItemEditor day={day} username={username} items={it.items} status={it.status} onDone={onEdited} />
       <div className="text-xs text-gray-600">
         물건값 합계 {num(it.goods_total)}원 = 청구액 {num(it.invoice_total)}원 — 택배비·포장비는 별도 청구합니다.
         {nDisc > 0 && <span className="text-green-700"> · 💰 할인 반영 {nDisc}품목 {num(saved)}원</span>}
@@ -275,10 +343,13 @@ function Items({ it }: { it: ItemsResp }) {
       {diff !== 0 && (
         <div className="text-xs text-red-600">
           ⚠️ 물건값 합계와 청구액이 {num(Math.abs(diff))}원 다릅니다 — 입금완료 뒤 품목이 바뀌었거나 청구서가 다시 계산되지 않았습니다.
-          고치는 일은 아직 기존 화면(정산·청구)에서 합니다.
         </div>
       )}
       <InvoiceMoney it={it} />
+      <button onClick={() => setOrig(!orig)} className="text-xs text-blue-600 inline-flex items-center">
+        {orig ? <ChevronDown size={14} /> : <ChevronRight size={14} />} 🧾 영수증 원본
+      </button>
+      {orig && <ReceiptOriginalView day={day} username={username} />}
     </div>
   );
 }

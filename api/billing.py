@@ -213,6 +213,192 @@ def _day_money(ds: str, username: str, inv: dict) -> dict:
     }
 
 
+# ── 일별: 재고 보유자 적립 · 청구 전 초기화 · 품목 고치기/빼기 · 영수증 원본 ──
+@router.get("/day/{settle_date}/stock-credits")
+def day_stock_credits(settle_date: str, admin: dict = Depends(require_admin)):
+    """그날 남의 재고를 쓴(빌려 출고 포함) 주문 → 보유자 적립 현황. 청구액과 적립액이 다르면 확인 대상."""
+    ds = _check_date(settle_date)
+    names = _names()
+    rows = _dep.stock_credits_for_day(ds) or []
+    return {'rows': [{**r, 'owner_name': names.get(r['owner'], r['owner']),
+                      'seller_name': names.get(r['seller'], r['seller'])} for r in rows]}
+
+
+@router.post("/day/{settle_date}/reset-drafts")
+def reset_drafts(settle_date: str, admin: dict = Depends(require_admin)):
+    """청구 전(draft) 정산만 지운다 — 청구됨·입금완료는 남긴다(사용자가 이미 본 금액)."""
+    ds = _check_date(settle_date)
+    n, kept = _ds.delete_settlement(ds, only_status=('draft',))
+    names = _names()
+    return {'deleted': _i(n), 'kept': [names.get(u, u) for u in (kept or [])]}
+
+
+class ItemIdsReq(BaseModel):
+    ids: list[int]
+
+
+def _items_of(ds: str, username: str, ids) -> list:
+    """그 날짜·그 사람 품목인지 확인하고 돌려준다 — 다른 날 품목 id가 섞여 들어오지 않게."""
+    mine = {int(it['id']): it for it in (_ds.get_items(ds, username=username) or [])}
+    bad = [i for i in ids if int(i) not in mine]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"이 날짜·판매자의 품목이 아닙니다: {bad}")
+    return [mine[int(i)] for i in ids]
+
+
+@router.post("/day/{settle_date}/items/{username}/delete")
+def items_delete(settle_date: str, username: str, req: ItemIdsReq, admin: dict = Depends(require_admin)):
+    """🗑 청구에서 빼기 — 그 주문은 영수증 정산에서 다시 매칭 대상이 된다."""
+    ds = _check_date(settle_date)
+    if not req.ids:
+        raise HTTPException(status_code=400, detail="품목을 고르세요")
+    _items_of(ds, username, req.ids)
+    n = _ds.delete_items_by_id([int(i) for i in req.ids])
+    return {'deleted': _i(n)}
+
+
+@router.get("/day/{settle_date}/edit-options/{username}")
+def edit_options(settle_date: str, username: str, product_nos: str = '',
+                 admin: dict = Depends(require_admin)):
+    """고치기 선택지 — 그 상품번호 재고 보유자(남은 수량·구입가) · 그날 영수증 품목."""
+    ds = _check_date(settle_date)
+    names = _names()
+    nos = {x.strip() for x in product_nos.split(',') if x.strip()}
+    have = {}
+    try:
+        import db_inventory as _inv
+        for r in (_inv.get_stock_summary() or []):
+            if str(r['product_no']) in nos:
+                a = have.setdefault(str(r['owner']), {'qty_left': 0, 'unit_cost': 0})
+                a['qty_left'] += _i(r['qty_left'])
+                a['unit_cost'] = max(a['unit_cost'], _i(r['unit_cost']))
+    except Exception:
+        pass
+    rc = {}
+    for r in (get_receipt_items_by_date(username, ds) or []):
+        c = str(r.get('상품번호') or '').strip()
+        if c and _i(r.get('단가')) > 0:
+            a = rc.setdefault(c, {'costco_no': c, 'name': str(r.get('상품명') or ''), 'qty': 0,
+                                  'price': _i(r['단가'])})
+            a['qty'] += _i(r.get('수량')) or 1
+    holders = sorted(({'owner': o, 'name': names.get(o, o), **v} for o, v in have.items()),
+                     key=lambda x: -x['qty_left'])
+    return {'holders': holders, 'receipt': list(rc.values()),
+            'users': sorted(({'username': u, 'name': n} for u, n in names.items()),
+                            key=lambda x: x['name'])}
+
+
+class EditSpec(BaseModel):
+    id: int
+    mode: str                         # stock | receipt | manual
+    owner: str = ''
+    amount: Optional[int] = None
+    manual: bool = False
+    stock_no: str = ''
+    stock_qty: Optional[int] = None   # 일부만 재고에서 나감
+    costco_no: str = ''
+    unit_price: Optional[int] = None
+    receipt_qty: Optional[int] = None
+    memo: str = ''
+
+
+class EditReq(BaseModel):
+    specs: list[EditSpec]
+    expect: Optional[list[str]] = None
+
+
+def _spec_dicts(ds: str, username: str, specs: list) -> list:
+    """화면 요청 → settle_edit spec(Streamlit과 같은 모양). 쓰지 않는 키는 넣지 않는다."""
+    _items_of(ds, username, [s.id for s in specs])
+    out = []
+    for s in specs:
+        if s.mode == 'stock':
+            d = {'id': s.id, 'mode': 'stock', 'owner': s.owner, 'amount': s.amount,
+                 'manual': bool(s.manual), 'stock_no': s.stock_no}
+            if s.stock_qty is not None:
+                d.update(stock_qty=int(s.stock_qty), costco_no=s.costco_no,
+                         unit_price=_i(s.unit_price), receipt_qty=_i(s.receipt_qty))
+        elif s.mode == 'receipt':
+            d = {'id': s.id, 'mode': 'receipt', 'costco_no': s.costco_no,
+                 'unit_price': _i(s.unit_price), 'receipt_qty': _i(s.receipt_qty)}
+        elif s.mode == 'manual':
+            d = {'id': s.id, 'mode': 'manual', 'amount': _i(s.amount), 'memo': s.memo}
+        else:
+            raise HTTPException(status_code=400, detail=f"모르는 처리: {s.mode}")
+        out.append(d)
+    return out
+
+
+class _Sig:
+    """미리보기 sig(중첩 튜플)를 화면에 문자열로 보냈다가 그대로 비교한다 — 그 사이 재고·정산이
+    바뀌었으면 apply가 아무것도 바꾸지 않는다(Streamlit과 같은 안전장치)."""
+    def __init__(self, s): self.s = s
+    def __eq__(self, other): return repr(other) == self.s
+    def __ne__(self, other): return not self.__eq__(other)
+    __hash__ = None
+
+
+def _edit_out(res: list) -> list:
+    out = []
+    for r in res:
+        if r.get('err'):
+            out.append({'id': r['id'], 'err': r['err']})
+            continue
+        out.append({'id': r['id'], 'name': r['name'], 'what': r['what'], 'owner': r['owner'],
+                    'before': _i(r['before']), 'after': _i(r['after']), 'warn': list(r.get('warn') or []),
+                    'net': [{'kind': k[0], 'who': k[1], 'v': _i(v)} for k, v in (r.get('net') or {}).items()],
+                    'sig': repr(r['sig'])})
+    return out
+
+
+@router.post("/day/{settle_date}/items/{username}/edit/preview")
+def edit_preview(settle_date: str, username: str, req: EditReq, admin: dict = Depends(require_admin)):
+    """고치기 미리보기 — 실제로 해 보고 되돌린 값이라 저장 결과와 같다."""
+    import settle_edit as _se
+    ds = _check_date(settle_date)
+    return {'rows': _edit_out(_se.preview(_spec_dicts(ds, username, req.specs), by=admin['username']))}
+
+
+@router.post("/day/{settle_date}/items/{username}/edit/apply")
+def edit_apply(settle_date: str, username: str, req: EditReq, admin: dict = Depends(require_admin)):
+    """고치기 저장 — 전부 되거나 전부 안 된다. 미리보기 뒤에 바뀌었으면 409."""
+    import settle_edit as _se
+    ds = _check_date(settle_date)
+    specs = _spec_dicts(ds, username, req.specs)
+    try:
+        res = _se.apply(specs, by=admin['username'],
+                        expect=[_Sig(x) for x in req.expect] if req.expect is not None else None)
+    except _se.EditError as e:
+        raise HTTPException(status_code=409, detail=f"저장하지 않았습니다 — {e}")
+    return {'rows': _edit_out(res),
+            'change': sum(_i(r['after']) - _i(r['before']) for r in res)}
+
+
+@router.get("/day/{settle_date}/receipt-original/{username}")
+def receipt_original(settle_date: str, username: str, admin: dict = Depends(require_admin)):
+    """그날 영수증 원본 전체 — 이 사람 청구에 붙은 품목은 mine 수량이 있다."""
+    ds = _check_date(settle_date)
+    items = _ds.get_items(ds, username=username) or []
+    rdates = sorted({str(it.get('receipt_date') or '') for it in items if it.get('receipt_date')}) or [ds]
+    mine = {}
+    for it in items:
+        k = (str(it.get('receipt_date') or ds), str(it.get('product_no') or ''))
+        mine[k] = mine.get(k, 0) + (_i(it.get('qty')) or 1)
+    out = []
+    for rd in rdates:
+        rows = []
+        for r in (get_receipt_items_by_date('', rd) or []):
+            no = str(r.get('상품번호') or '')
+            rows.append({'product_no': no, 'name': str(r.get('상품명') or ''),
+                         'qty': _i(r.get('수량')), 'mine': mine.get((rd, no), 0),
+                         'list_price': _i(r.get('정가단가')), 'discount': _i(r.get('할인')),
+                         'unit_price': _i(r.get('단가')),
+                         'amount': _i(r.get('단가')) * _i(r.get('수량'))})
+        rows.sort(key=lambda x: not x['mine'])
+        out.append({'receipt_date': rd, 'rows': rows})
+    return {'receipts': out}
+
+
 class BillReq(BaseModel):
     usernames: list[str]
 

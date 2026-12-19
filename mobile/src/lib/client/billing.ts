@@ -117,6 +117,28 @@ export interface DepRow {
   username: string; name: string; charged: number; spent: number; adjusted: number;
   returned: number; stock_sold: number; balance: number; billed: number; other_paid: number; last_charge: string;
 }
+/** 그날 남의 재고를 쓴 주문 → 보유자 적립(billed=판매자 청구, net=지금 적립) */
+export interface DayCredit {
+  date: string; owner: string; owner_name: string; seller: string; seller_name: string;
+  order_no: string; product: string; qty: number; billed: number; net: number;
+}
+export interface EditOptions {
+  holders: { owner: string; name: string; qty_left: number; unit_cost: number }[];
+  receipt: { costco_no: string; name: string; qty: number; price: number }[];
+  users: { username: string; name: string }[];
+}
+export interface EditSpec {
+  id: number; mode: 'stock' | 'receipt' | 'manual'; owner?: string; amount?: number | null; manual?: boolean;
+  stock_no?: string; stock_qty?: number; costco_no?: string; unit_price?: number; receipt_qty?: number; memo?: string;
+}
+export interface EditResult {
+  id: number; err?: string; name?: string; what?: string; owner?: string; before?: number; after?: number;
+  warn?: string[]; net?: { kind: string; who: string; v: number }[]; sig?: string;
+}
+export interface ReceiptOriginal {
+  receipts: { receipt_date: string; rows: { product_no: string; name: string; qty: number; mine: number;
+    list_price: number; discount: number; unit_price: number; amount: number }[] }[];
+}
 export interface CreditOrder { order_no: string; memo: string; net: number; billed: number | null; rows: number; last_date: string }
 export interface ReconRow { date: string; status: Status; amount: number; paid_at: string }
 export interface DepResp { rows: DepRow[]; totals: Record<string, number> }
@@ -170,6 +192,18 @@ export const billing = {
     call<{ ok: boolean; deposit_refunded: { balance: number } | null }>('POST', `${B}/day/${d}/unpay`, { username }),
   deduct: (d: string, usernames: string[]) =>
     call<{ deducted: { username: string; amount: number }[]; amount: number }>('POST', `${B}/day/${d}/deduct`, { usernames }),
+  dayCredits: (d: string) => call<{ rows: DayCredit[] }>('GET', `${B}/day/${d}/stock-credits`),
+  resetDrafts: (d: string) => call<{ deleted: number; kept: string[] }>('POST', `${B}/day/${d}/reset-drafts`),
+  itemsDelete: (d: string, u: string, ids: number[]) =>
+    call<{ deleted: number }>('POST', `${B}/day/${d}/items/${encodeURIComponent(u)}/delete`, { ids }),
+  editOptions: (d: string, u: string, productNos: string[]) =>
+    call<EditOptions>('GET', `${B}/day/${d}/edit-options/${encodeURIComponent(u)}?product_nos=${encodeURIComponent(productNos.join(','))}`),
+  editPreview: (d: string, u: string, specs: EditSpec[]) =>
+    call<{ rows: EditResult[] }>('POST', `${B}/day/${d}/items/${encodeURIComponent(u)}/edit/preview`, { specs }),
+  editApply: (d: string, u: string, specs: EditSpec[], expect: string[]) =>
+    call<{ rows: EditResult[]; change: number }>('POST', `${B}/day/${d}/items/${encodeURIComponent(u)}/edit/apply`, { specs, expect }),
+  receiptOriginal: (d: string, u: string) =>
+    call<ReceiptOriginal>('GET', `${B}/day/${d}/receipt-original/${encodeURIComponent(u)}`),
   deposits: () => call<DepResp>('GET', `${B}/deposits`),
   depositHistory: (u: string, from = '', to = '') =>
     call<DepHistResp>('GET', `${B}/deposits/${encodeURIComponent(u)}?date_from=${from}&date_to=${to}`),
