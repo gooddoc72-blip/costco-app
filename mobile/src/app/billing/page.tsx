@@ -16,6 +16,7 @@ import DayTab from '@/components/billing/DayTab';
 import DepositTab from '@/components/billing/DepositTab';
 import UnpaidTab from '@/components/billing/UnpaidTab';
 import UserTab from '@/components/billing/UserTab';
+import { useMounted, useUrlState } from '@/hooks/useUrlState';
 
 const TABS = [
   { key: 'day', label: '📋 일별 정산·청구' },
@@ -26,9 +27,14 @@ const TABS = [
 type TabKey = typeof TABS[number]['key'];
 
 export default function BillingPage() {
-  const [tab, setTab] = useState<TabKey>('day');
+  // 탭·날짜·사람을 주소에 남긴다 — 새로고침해도 보던 자리 그대로(Streamlit은 처음으로 돌아갔다)
+  const [tabQ, setTabQ] = useUrlState('tab', 'day');
+  const tab = (TABS.some(t => t.key === tabQ) ? tabQ : 'day') as TabKey;
+  const setTab = (k: TabKey) => setTabQ(k);
+  const [day, setDay] = useUrlState('d', '');
   const [jump, setJump] = useState<string>('');
   const [jumpUser, setJumpUser] = useState<string>('');
+  const mounted = useMounted();
 
   return (
     <>
@@ -45,11 +51,13 @@ export default function BillingPage() {
             </button>
           ))}
         </div>
-        {tab === 'day' && <DayTab key={jump || 'default'} initialDay={jump || undefined} />}
-        {tab === 'user' && <UserTab key={jumpUser || 'default'} initialUser={jumpUser || undefined}
-          onGoDay={d => { setJump(d); setTab('day'); }} />}
-        {tab === 'deposit' && <DepositTab />}
-        {tab === 'unpaid' && <UnpaidTab onGoDay={d => { setJump(d); setTab('day'); }}
+        {!mounted && <div className="text-sm text-gray-400 p-4">불러오는 중…</div>}
+        {mounted && tab === 'day' && <DayTab key={jump || 'default'} initialDay={jump || day || undefined}
+          onDayChange={setDay} />}
+        {mounted && tab === 'user' && <UserTab key={jumpUser || 'default'} initialUser={jumpUser || undefined}
+          onGoDay={d => { setJump(d); setDay(d); setTab('day'); }} />}
+        {mounted && tab === 'deposit' && <DepositTab />}
+        {mounted && tab === 'unpaid' && <UnpaidTab onGoDay={d => { setJump(d); setDay(d); setTab('day'); }}
           onGoUser={u => { setJumpUser(u); setTab('user'); }} />}
         <p className="text-[11px] text-gray-400">
           아직 기존 화면에서만 되는 것: 품목 삭제(오매칭) · 청구 전 초기화 · 사용자별 엑셀 · 월별 정리 · 정산 이력 · 예치금 수동 조정/삭제.

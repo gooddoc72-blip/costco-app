@@ -22,8 +22,9 @@ function yesterday(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export default function DayTab({ initialDay }: { initialDay?: string }) {
-  const [day, setDay] = useState(initialDay || yesterday());
+export default function DayTab({ initialDay, onDayChange }: { initialDay?: string; onDayChange?: (d: string) => void }) {
+  const [day, setDayRaw] = useState(initialDay || yesterday());
+  const setDay = (d: string) => { setDayRaw(d); onDayChange?.(d); };
   const [data, setData] = useState<DayResp | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');

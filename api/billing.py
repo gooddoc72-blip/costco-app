@@ -330,10 +330,39 @@ def user_invoices(username: str, date_from: str = '', date_to: str = '',
             'paid_at': str(i.get('paid_at') or '')[:16], 'memo': str(i.get('memo') or ''),
         })
     _s = lambda st, k='total_amount': sum(r[k] for r in rows if r['status'] == st)
+    # 예치금 원장 — 날짜별 예치 입금 · 그날 차감 직후 잔액(통장 순서 누적). Streamlit _tab_user와 같다.
+    run, bal_after, chg_day = 0, {}, {}
+    for lr in sorted(_dep.ledger(username=username, limit=10000) or [],
+                     key=lambda x: (str(x['tx_date'])[:10], int(x['id']))):
+        run += _i(lr['amount'])
+        if lr['kind'] == 'spend' and lr.get('settle_date'):
+            bal_after[str(lr['settle_date'])] = run
+        if lr['kind'] == 'charge':
+            k = str(lr['tx_date'])[:10]
+            chg_day[k] = chg_day.get(k, 0) + _i(lr['amount'])
+    for r in rows:
+        r['bal_after'] = bal_after.get(r['date']) if r['pay_method'] == 'deposit' else None
+        r['charged_that_day'] = chg_day.get(r['date'], 0)
+    _bals = _dep.balances()
+    balance = _i(_bals.get(username, 0))
+    # 결론 한 줄 — 기간과 상관없이 전체 미입금 − 예치금 잔액 = 보내야 할 돈(+) / 남는 예치금(−)
+    unpaid_all = sum(_i(i['total_amount']) for i in
+                     (_ds.list_invoices('2000-01-01', str(date.today()), username=username,
+                                        status='billed') or []))
+    names = _names()
+    bor, lent = _dep.stock_cross_for_user(username, f, t)
+    _x = lambda r, who: {'date': r['date'], 'who': who, 'name': names.get(r[who], r[who]),
+                         'product': r['product'], 'qty': r['qty'], 'billed': r['billed'],
+                         'net': r['net'], 'order_no': r['order_no']}
     return {
-        'username': username, 'name': _names().get(username, username),
+        'username': username, 'name': names.get(username, username),
         'date_from': f, 'date_to': t, 'rows': rows,
-        'balance': _i(_dep.balances().get(username, 0)),
+        'balance': balance,
+        'is_dep_user': username in _bals,
+        'unpaid_all': unpaid_all, 'owe': unpaid_all - balance,
+        'charged_period': sum(v for k, v in chg_day.items() if f <= k <= t),
+        'borrowed': [_x(r, 'owner') for r in bor],
+        'lent': [_x(r, 'seller') for r in lent],
         'summary': {'total': sum(r['total_amount'] for r in rows),
                     'draft': _s('draft'), 'billed': _s('billed'),
                     'billed_n': sum(r['status'] == 'billed' for r in rows),
@@ -367,6 +396,48 @@ def user_paid(username: str, req: UserPaidReq, admin: dict = Depends(require_adm
     if not done:
         raise HTTPException(status_code=400, detail="입금 처리할 청구가 없습니다(청구됨 상태만)")
     return {'paid': len(done), 'amount': sum(x['amount'] for x in done), 'skipped': skipped}
+
+
+class UserDeductReq(BaseModel):
+    dates: list[str]
+
+
+@router.post("/user/{username}/deduct")
+def user_deduct(username: str, req: UserDeductReq, admin: dict = Depends(require_admin)):
+    """여러 날치를 예치금에서 차감 — 나중에 넣은 예치금으로 밀린 청구를 뺀다(Streamlit 11/27).
+    날짜마다 청구(필요하면) → 차감 → 입금완료(예치금 차감). 이미 입금완료·차감된 날은 건너뛴다."""
+    done, skipped = [], []
+    for d in req.dates:
+        ds = _check_date(d)
+        inv = _ds.get_invoice(ds, username)
+        amt = _i((inv or {}).get('total_amount'))
+        if not inv or inv.get('status') == 'paid' or amt <= 0 or _dep.deducted_map(ds).get(username):
+            skipped.append(ds)
+            continue
+        _ds.mark_billed(ds, usernames=[username], by=admin['username'])
+        _dep.deduct(ds, username, amt, by=admin['username'])
+        _ds.mark_paid(ds, username, paid_amount=amt, memo=DEP_MEMO)
+        done.append({'date': ds, 'amount': amt})
+    if not done:
+        raise HTTPException(status_code=400, detail="차감할 청구가 없습니다")
+    return {'deducted': len(done), 'amount': sum(x['amount'] for x in done),
+            'skipped': skipped, 'balance': _i(_dep.balance(username))}
+
+
+@router.get("/user/{username}/export")
+def user_export(username: str, date_from: str = '', date_to: str = '',
+                admin: dict = Depends(require_admin)):
+    """사용자별 엑셀 — 청구내역 · 구매내역 · 예치금 · 빌려 쓴 것 · 빌려준 것 (Streamlit과 같은 시트)."""
+    from urllib.parse import quote
+    from fastapi.responses import Response
+    import billing_export as _bx
+    t = _check_date(date_to) if date_to else str(date.today())
+    f = _check_date(date_from) if date_from else str(date.fromisoformat(t) - timedelta(days=29))
+    data, _counts = _bx.user_excel(username, f, t, _names())
+    fname = f"청구_{username}_{f}_{t}.xlsx"
+    return Response(data,
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
 
 
 @router.get("/users")

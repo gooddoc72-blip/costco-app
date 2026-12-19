@@ -131,10 +131,27 @@ export interface UnpaidRow { username: string; name: string; days: number; amoun
 export interface UserInvRow {
   date: string; status: Status; item_count: number; total_amount: number; paid_amount: number;
   pay_method: '' | 'deposit' | 'account'; billed_at: string; paid_at: string; memo: string;
+  /** 그날 예치금 차감 직후 잔액(통장 순서 누적) — 예치금으로 낸 날만 */
+  bal_after: number | null;
+  /** 그날 넣은 예치금 */
+  charged_that_day: number;
+}
+/** 빌려 쓴 것(who=빌려준 사람) / 빌려준 것(who=빌려 쓴 사람) */
+export interface CrossRow {
+  date: string; who: string; name: string; product: string; qty: number;
+  billed: number; net: number; order_no: string;
 }
 export interface UserResp {
   username: string; name: string; date_from: string; date_to: string; rows: UserInvRow[];
   balance: number;
+  is_dep_user: boolean;
+  /** 기간과 상관없는 전체 미입금 청구 */
+  unpaid_all: number;
+  /** 보내야 할 돈(+) / 남는 예치금(−) = 전체 미입금 − 예치금 잔액 */
+  owe: number;
+  charged_period: number;
+  borrowed: CrossRow[];
+  lent: CrossRow[];
   summary: { total: number; draft: number; billed: number; billed_n: number; paid: number };
 }
 
@@ -165,6 +182,12 @@ export const billing = {
     call<UserResp>('GET', `${B}/user/${encodeURIComponent(u)}?date_from=${from}&date_to=${to}`),
   userPaid: (u: string, rows: { date: string; paid_amount?: number; memo?: string }[]) =>
     call<{ paid: number; amount: number; skipped: string[] }>('POST', `${B}/user/${encodeURIComponent(u)}/paid`, { rows }),
+  userDeduct: (u: string, dates: string[]) =>
+    call<{ deducted: number; amount: number; skipped: string[]; balance: number }>(
+      'POST', `${B}/user/${encodeURIComponent(u)}/deduct`, { dates }),
+  userExcel: (u: string, from: string, to: string) =>
+    download(`${B}/user/${encodeURIComponent(u)}/export?date_from=${from}&date_to=${to}`,
+      `청구_${u}_${from}_${to}.xlsx`),
   unpaidDetail: (u: string) =>
     call<{ rows: { date: string; amount: number; items: number; billed_at: string }[] }>('GET', `${B}/unpaid/${encodeURIComponent(u)}`),
 };
