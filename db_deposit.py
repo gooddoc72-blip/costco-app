@@ -497,6 +497,19 @@ def stock_credit(owner, amount, order_no, memo, settle_date='', by=''):
 
 
 def stock_credits_for_day(settle_date):
+    return stock_credits_range(settle_date, settle_date)
+
+
+def stock_cross_for_user(username, date_from, date_to):
+    """한 사람의 기간 내 빌려 쓴 것(판매자=나, 보유자=남)·빌려준 것(보유자=나, 판매자=남).
+    반환: (borrowed, lent) — 각 행 {'date','owner','seller','order_no','product','qty','billed','net'}"""
+    u = str(username)
+    rows = stock_credits_range(date_from, date_to)
+    return ([r for r in rows if r['seller'] == u and r['owner'] != u],
+            [r for r in rows if r['owner'] == u and r['seller'] != u])
+
+
+def stock_credits_range(date_from, date_to):
     """그날 정산에서 남의 재고를 쓴(본인 재고 아님·빌려 출고) 주문 → 보유자 적립 현황.
 
     두 곳에서 모은다 — ① 그날 정산으로 넣은 적립 행(settle_date) ② 그날 정산 품목 중
@@ -504,21 +517,24 @@ def stock_credits_for_day(settle_date):
     반환: [{'owner','order_no','seller','product','qty','billed','net'}]
       billed=그 주문으로 판매자에게 청구한 금액(정산 품목 합), net=지금 적립 합(적립−취소+정정)
     """
-    ds = str(settle_date)
+    d1, d2 = str(date_from), str(date_to)
     conn = _conn()
     ensure(conn)
     try:
         out = {}
-        for r in conn.execute("SELECT username, memo FROM deposit_ledger WHERE kind='stock_credit' "
-                              "AND settle_date=? AND amount>0", (ds,)).fetchall():
+        for r in conn.execute("SELECT username, memo, settle_date FROM deposit_ledger "
+                              "WHERE kind='stock_credit' AND settle_date BETWEEN ? AND ? AND amount>0",
+                              (d1, d2)).fetchall():
             m = re.search(r"\[주문 ([^\]]+)\]", str(r['memo'] or ''))
             if m:
                 out.setdefault((str(r['username']), m.group(1).strip()),
-                               {'seller': '', 'product': '', 'qty': 0, 'billed': 0})
+                               {'seller': '', 'product': '', 'qty': 0, 'billed': 0,
+                                'date': str(r['settle_date'] or '')})
         try:
-            items = conn.execute("SELECT username, order_no, product_name, qty, amount, "
+            items = conn.execute("SELECT username, order_no, product_name, qty, amount, settle_date, "
                                  "COALESCE(stock_owner,'') stock_owner, COALESCE(memo,'') memo "
-                                 "FROM settle_item WHERE settle_date=?", (ds,)).fetchall()
+                                 "FROM settle_item WHERE settle_date BETWEEN ? AND ?",
+                                 (d1, d2)).fetchall()
         except Exception:
             items = []
         for r in items:
@@ -531,7 +547,9 @@ def stock_credits_for_day(settle_date):
                 _ow = m.group(1).strip() if m else ''
             if not _ow or _ow == str(r['username']):
                 continue
-            d = out.setdefault((_ow, _o), {'seller': '', 'product': '', 'qty': 0, 'billed': 0})
+            d = out.setdefault((_ow, _o), {'seller': '', 'product': '', 'qty': 0, 'billed': 0,
+                                           'date': ''})
+            d['date'] = d['date'] or str(r['settle_date'] or '')
             d['seller'] = d['seller'] or str(r['username'])
             d['product'] = d['product'] or str(r['product_name'] or '')
             d['qty'] += _i(r['qty']) or 1
@@ -548,10 +566,12 @@ def stock_credits_for_day(settle_date):
                 d['seller'] = m.group(1) if m else ''
                 m = re.search(r"재고 판매 적립 · (.*?) \d+개 ·", _m)
                 d['product'] = m.group(1).strip() if m else ''
-            res.append({'owner': ow, 'order_no': o, 'seller': d['seller'],
+            res.append({'date': d['date'], 'owner': ow, 'order_no': o, 'seller': d['seller'],
                         'product': d['product'], 'qty': d['qty'], 'billed': d['billed'],
                         'net': _stock_credit_net(conn, ow, o)})
-        return sorted(res, key=lambda x: (x['owner'], x['seller'], x['order_no']))
+        if d1 == d2:
+            return sorted(res, key=lambda x: (x['owner'], x['seller'], x['order_no']))
+        return sorted(res, key=lambda x: (x['date'], x['owner'], x['seller'], x['order_no']))
     finally:
         conn.close()
 

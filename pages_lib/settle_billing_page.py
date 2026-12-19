@@ -353,6 +353,33 @@ _STATUS_OPTS = {"전체": None, "⚪ 청구 전": 'draft', "🟡 청구됨 (미�
                 "🟢 입금완료": 'paid'}
 
 
+def _cross_sheets(xw, users, f, t, dmap):
+    """엑셀에 '빌려 쓴 것'·'빌려준 것' 시트를 붙인다. users=None이면 전체. 반환 (빌려쓴 건수, 빌려준 건수)."""
+    import pandas as _pd
+    rows = _dep.stock_credits_range(str(f), str(t))
+    _nm = lambda x: dmap.get(x, x) if x else ''
+    def _row(r):
+        return {'정산일': r['date'], '판매자(빌려 쓴 사람)': _nm(r['seller']),
+                '재고 보유자(빌려준 사람)': _nm(r['owner']), '품목': r['product'],
+                '수량': r['qty'], '판매자 청구액': r['billed'], '보유자 적립액': r['net'],
+                '차이': r['billed'] - r['net'], '주문번호': r['order_no']}
+    if users is None:
+        bor = [r for r in rows if r['seller'] != r['owner']]
+        lent = []
+    else:
+        us = set(users)
+        bor = [r for r in rows if r['seller'] in us and r['owner'] != r['seller']]
+        lent = [r for r in rows if r['owner'] in us and r['seller'] != r['owner']]
+    _cols = ['정산일', '판매자(빌려 쓴 사람)', '재고 보유자(빌려준 사람)', '품목', '수량',
+             '판매자 청구액', '보유자 적립액', '차이', '주문번호']
+    _pd.DataFrame([_row(r) for r in bor], columns=_cols).to_excel(
+        xw, index=False, sheet_name='빌려 쓴 것' if users is not None else '빌려 쓰고 빌려준 것')
+    if users is not None:
+        _pd.DataFrame([_row(r) for r in lent], columns=_cols).to_excel(
+            xw, index=False, sheet_name='빌려준 것')
+    return len(bor), len(lent)
+
+
 def _period_range(label):
     """기간 이름 → (시작, 끝) date. '직접 지정'은 None."""
     t = date.today()
@@ -596,8 +623,10 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
             pd.DataFrame(_buy).to_excel(_xw, index=False, sheet_name='구매내역')
             if _dep_rows:
                 pd.DataFrame(_dep_rows).to_excel(_xw, index=False, sheet_name='예치금')
+            _nb, _nl = _cross_sheets(_xw, [_u], _f, _t, dmap)
         st.caption(f"엑셀 시트: **청구내역** {len(_rows)}일 · **구매내역** {len(_buy)}건"
-                   + (f" · **예치금** {len(_dep_rows)}건" if _dep_rows else ""))
+                   + (f" · **예치금** {len(_dep_rows)}건" if _dep_rows else "")
+                   + f" · **빌려 쓴 것** {_nb}건 · **빌려준 것** {_nl}건")
         st.download_button(f"📥 {_name} {_f}~{_t} 엑셀", data=_buf.getvalue(),
                            file_name=f"청구_{_u}_{_f}_{_t}.xlsx",
                            mime=("application/vnd.openxmlformats-officedocument"
@@ -803,6 +832,7 @@ def _user_deposit_section(_u, _name, _f, _t, billed=None):
     d4.metric("현재 잔액", f"{fmt(_run)}원")
     if not _in:
         st.caption(f"{_f} ~ {_t} 기간에 예치금 움직임이 없습니다.")
+        _cross_view(_u, _f, _t)
         return []
     # 통장처럼 — 오래된 순, 들어온 돈/나간 돈/그 직후 잔액 (11/13)
     #   예치금에서 아직 안 뺀 청구(미입금)도 그날 자리에 끼워 '잔액에 안 들어간 돈'임을 보인다.
@@ -844,7 +874,47 @@ def _user_deposit_section(_u, _name, _f, _t, billed=None):
     st.caption(f"{len(_rows)}건 · 통장처럼 **오래된 순** · 예치금 잔액 = 그 줄까지 누적 · "
                "🟡 미입금 줄은 예치금에서 빼지 않은 청구라 잔액이 비어 있습니다 · "
                "'차감 취소됨'은 '차감 되돌림'과 짝을 이뤄 상쇄됩니다.")
+    _cross_view(_u, _f, _t)
     return _rows
+
+
+def _cross_view(_u, _f, _t):
+    """예치금 내역 아래 — 빌려 쓴 것(남의 재고로 판 것)·빌려준 것(내 재고를 남이 판 것).
+
+    빌려준 것은 '재고 판매 적립'으로 예치금 줄에 나오지만, 빌려 쓴 것은 그날
+    '구매 N품목' 청구 안에 섞여 따로 안 보였다(12/19 더블루샾). 둘을 나란히 보인다."""
+    try:
+        bor, lent = _dep.stock_cross_for_user(_u, str(_f), str(_t))
+    except Exception as _e:
+        st.caption(f"빌려 쓴/빌려준 내역 조회 실패: {_e}")
+        return
+    if not bor and not lent:
+        return
+    dm = _disp_map()
+    _nm = lambda x: dm.get(x, x) if x else ''
+    st.markdown("##### 🔁 빌려 쓴 재고 · 빌려준 재고")
+    c1, c2 = st.columns(2)
+    c1.metric(f"📥 빌려 쓴 것 {len(bor)}건", f"{fmt(sum(r['billed'] for r in bor))}원",
+              help="남의 재고로 내 주문을 보낸 것. 이 금액은 그날 '구매 N품목' 청구에 들어 있습니다.")
+    c2.metric(f"📤 빌려준 것 {len(lent)}건", f"{fmt(sum(r['net'] for r in lent))}원",
+              help="내 재고를 다른 판매자가 쓴 것. 이 금액이 '재고 판매 적립'으로 예치금에 들어왔습니다.")
+    if bor:
+        st.caption("📥 **빌려 쓴 것** — 그날 구매 청구에 포함(따로 빠지지 않음)")
+        st.dataframe(pd.DataFrame([{
+            '정산일': r['date'], '빌려준 사람': _nm(r['owner']), '품목': r['product'],
+            '수량': r['qty'], '청구액': r['billed'], '주문번호': r['order_no']} for r in bor]),
+            use_container_width=True, hide_index=True,
+            column_config={'청구액': st.column_config.NumberColumn('청구액', format='%d')})
+    if lent:
+        st.caption("📤 **빌려준 것** — 예치금에 '재고 판매 적립'으로 들어옴")
+        st.dataframe(pd.DataFrame([{
+            '정산일': r['date'], '빌려 쓴 사람': _nm(r['seller']), '품목': r['product'],
+            '수량': r['qty'], '상대 청구액': r['billed'], '적립액': r['net'],
+            '확인': ('✅' if r['net'] == r['billed'] else '⚠️ 적립 없음' if not r['net'] else '⚠️ 금액 다름'),
+            '주문번호': r['order_no']} for r in lent]),
+            use_container_width=True, hide_index=True,
+            column_config={k: st.column_config.NumberColumn(k, format='%d')
+                           for k in ('상대 청구액', '적립액')})
 
 
 def _render_reset_draft(ds, drafts, dmap, USERNAME):
@@ -1628,8 +1698,9 @@ def _tab_deposit(USERNAME, dmap):
         _buf = io.BytesIO()
         with pd.ExcelWriter(_buf, engine='openpyxl') as _xw:
             _lg_df.to_excel(_xw, index=False, sheet_name='예치금 내역')
+            _cross_sheets(_xw, None if _lu == '(전체)' else [_lu], _lf, _lt, dmap)
         _who = '전체' if _lu == '(전체)' else _lu
-        st.download_button(f"📥 예치금 내역 엑셀 ({len(_lg_df)}건)", data=_buf.getvalue(),
+        st.download_button(f"📥 예치금·빌려 쓴/빌려준 내역 엑셀 ({len(_lg_df)}건)", data=_buf.getvalue(),
                            file_name=f"예치금내역_{_who}_{_lf}_{_lt}.xlsx",
                            mime=("application/vnd.openxmlformats-officedocument"
                                  ".spreadsheetml.sheet"), key="dep_lg_xls")
@@ -1712,8 +1783,9 @@ def _render_user_deposit_pick(rows, sel, dmap):
             _buf = io.BytesIO()
             with pd.ExcelWriter(_buf, engine='openpyxl') as _xw:
                 pd.DataFrame(_drows).to_excel(_xw, index=False, sheet_name='예치금')
+                _cross_sheets(_xw, [_u], _f, _t, dmap)
             _per = "전체" if _pl == "전체 기간" else f"{_f}_{_t}"
-            st.download_button(f"📥 {_name} 예치금 내역 엑셀", data=_buf.getvalue(),
+            st.download_button(f"📥 {_name} 예치금·빌려 쓴/빌려준 내역 엑셀", data=_buf.getvalue(),
                                file_name=f"예치금_{_u}_{_per}.xlsx",
                                mime=("application/vnd.openxmlformats-officedocument"
                                      ".spreadsheetml.sheet"), key=f"sb_dep_xls_{_u}")
