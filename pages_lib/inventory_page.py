@@ -1031,6 +1031,9 @@ def _manual_stock_in(USERNAME, self_only=False):
                                  key=f"ml_name_{_sk}")
             pno = c2.text_input("코스트코 상품번호", value=str((_sel or {}).get('product_no') or ''),
                                 key=f"ml_pno_{_sk}")
+            if _sel is not None and _sel.get('pno_from'):
+                st.caption(("🔎 번호를 비슷한 상품에서 찾아 넣었습니다 — " if _sel.get('pno_guess') else "🔎 번호를 같은 상품에서 찾아 넣었습니다 — ")
+                           + f"{_sel['pno_from']}. 영수증·라벨 번호와 다르면 고쳐 주세요.")
             if _sel is not None and not str(_sel.get('product_no') or '').strip():
                 st.caption("⚠️ 이 상품은 영수증에서 코스트코 상품번호를 못 읽어 번호 없이 "
                            "저장돼 있습니다 — 영수증(또는 상품 라벨)의 번호를 직접 넣어 주세요.")

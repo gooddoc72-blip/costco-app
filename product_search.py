@@ -87,6 +87,82 @@ def matcher(q):
     return hit
 
 
+def _norm_brand(s):
+    _k = name_key(s)
+    for ko, en in BRAND_ALIAS.items():
+        _k = _k.replace(en, ko)
+    return _k
+
+
+def _tok_set(s):
+    import re as _re
+    _k = str(s or '').lower()
+    for ko, en in BRAND_ALIAS.items():
+        _k = _k.replace(en, ko)
+    _ts = {t for t in _re.findall(r'[0-9]+|[a-z]+|[가-힣]+', _k) if len(t) >= 2 or t.isdigit()}
+    if 'ks' in _ts:               # 영수증 축약 KS = 커클랜드 시그니처
+        _ts = (_ts - {'ks'}) | {'커클랜드'}
+    return _ts - {'코스트코', '시그니처', '시그니춰'}
+
+
+def _fill_missing_numbers(out, numbered):
+    """번호 없는 결과에 번호 채우기 (out을 고친다). 채운 행엔 pno_from·pno_guess."""
+    _miss = [k for k, h in out.items() if not h['product_no']]
+    if not _miss or not numbered:
+        return
+    _by_key = {}
+    for nm, pn, src in numbered:
+        _by_key.setdefault(_norm_brand(nm), {}).setdefault(pn, src)
+    _toks = None
+    for k in _miss:
+        h = out[k]
+        _nk = _norm_brand(h['name'])
+        _cands = _by_key.get(_nk) or {}
+        if len(_cands) == 1:
+            pn, src = next(iter(_cands.items()))
+            h.update(product_no=pn, pno_from=src, pno_guess=False)
+            continue
+        if _toks is None:
+            _toks = {}
+            for nm, pn, src in numbered:
+                _toks.setdefault(pn, (_tok_set(nm), src, nm))
+        _mine = _tok_set(h['name'])
+        if len(_mine) < 2:
+            continue
+        _sc = []
+        for pn, (ts, src, nm) in _toks.items():
+            if not ts:
+                continue
+            _dm = {t for t in _mine if t.isdigit()}
+            _dt = {t for t in ts if t.isdigit()}
+            if _dm and _dt and not (_dm <= _dt or _dt <= _dm):
+                continue          # 용량·개수가 다르면 다른 상품
+            _wm, _wt = _mine - _dm, ts - _dt
+            if not (_wm & _wt):
+                continue
+            _j = len(_mine & ts) / min(len(_mine), len(ts))
+            if _j >= 0.6:
+                _sc.append((_j, pn, src, nm))
+        if not _sc:
+            continue
+        _sc.sort(reverse=True)
+        _best = _sc[0]
+        if _best[0] >= 0.75 and (len(_sc) == 1 or _sc[1][0] <= _best[0] - 0.1):
+            h.update(product_no=_best[1], pno_from=f"{_best[2]} 「{str(_best[3])[:30]}」",
+                     pno_guess=True)
+    # 채운 번호가 이미 다른 결과와 같으면 하나로 합친다
+    for k in _miss:
+        h = out.get(k)
+        if not h or not h['product_no']:
+            continue
+        _pn = h['product_no']
+        if _pn in out and out[_pn] is not h:
+            _o = out[_pn]
+            if not _o.get('store') and h.get('store'):
+                _o['store'] = h['store']
+            del out[k]
+
+
 def search_products(q, limit=50, only_owner=None):
     """재고 직접 입고용 상품 찾기 — 영수증 구매이력 + 공용 DB를 상품번호로 합친다.
 
@@ -107,6 +183,7 @@ def search_products(q, limit=50, only_owner=None):
                    for vk, vt in _vars)
 
     out = {}
+    _numbered = []   # 번호 있는 (이름, 번호) 전부 — 번호 없는 결과에 번호를 채울 때 쓴다
     # ① 영수증 구매이력 — 상품번호별 가장 최근 줄
     try:
         from db_stats import _receipt_conn
@@ -121,6 +198,8 @@ def search_products(q, limit=50, only_owner=None):
             conn.close()
         for r in rows:
             _pn = str(r['product_no'] or '').strip()
+            if _pn:
+                _numbered.append((r['product_name'], _pn, '영수증'))
             # 번호를 못 읽은 품목도 낸다 — 이름으로 묶고, 번호는 고른 뒤 직접 넣는다
             _key = _pn or ('name:' + name_key(r['product_name']))
             if _key in out or not _hit(r['product_name'], _pn):
@@ -137,6 +216,8 @@ def search_products(q, limit=50, only_owner=None):
             _pn = str(s.get('product_no') or '').strip()
             _key = _pn or ('name:' + name_key(s.get('costco_name')))
             _sp = int(s.get('store_price') or 0) or int(s.get('unit_price') or 0)
+            if _pn:
+                _numbered.append((s.get('costco_name'), _pn, '가격DB'))
             if _key in out:
                 out[_key]['store'] = _sp
                 if s.get('costco_name'):
@@ -176,6 +257,8 @@ def search_products(q, limit=50, only_owner=None):
                 _pn = str(_pn or '').strip()
                 if _pn in (str(_org or '').strip(), str(_ch or '').strip()) or len(_pn) > 8:
                     _pn = ''
+                if _pn:
+                    _numbered.append((_nm, _pn, f'{_u} 제품DB'))
                 if not (_pn or _up) or not _hit(_nm, _pn):
                     continue          # 번호도 가격도 없는 행은 골라도 쓸 게 없다
                 _key = _pn or ('name:' + name_key(_nm))
@@ -187,6 +270,10 @@ def search_products(q, limit=50, only_owner=None):
                              'receipt_date': '', 'store': int(_up or 0), 'owner': _u}
     except Exception:
         pass
+    # ④ 번호 없는 결과 — 같은 상품이 다른 곳(영수증·가격DB·제품DB)에 번호와 함께
+    #   있으면 그 번호를 채운다. 이름이 똑같으면 확정, 거의 같으면(토막 80% 이상,
+    #   2등과 차이 있음) 추정으로 채우고 화면에서 확인하게 한다.
+    _fill_missing_numbers(out, _numbered)
     # 영수증 건은 최근 구매순으로 이미 들어 있다 — 그 뒤에 공용 DB 건
     #   순서: 🧾 실제 산 것 → 🏷 가격DB(매장) → 📦 사용자 제품DB → 🌐 온라인몰만
     _v = list(out.values())
