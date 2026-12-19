@@ -1062,8 +1062,14 @@ def _manual_stock_in(USERNAME, self_only=False):
             lprice = c5.number_input("정가(1팩)", min_value=0, step=100, value=_lp0,
                                      key=f"ml_lp_{_sk}",
                                      help="할인 전 금액. 0이면 구입가와 같게 봅니다.")
-            packs = c6.number_input("수량(팩)", min_value=1, step=1, value=1, key="ml_packs")
-            sq = c7.number_input("소분수", min_value=1, step=1, value=1, key="ml_sq")
+            packs = c6.number_input("수량(팩)", min_value=1, step=1, value=1, key="ml_packs",
+                                    help="코스트코에서 산 개수 — 매장에서 파는 한 덩어리(박스·묶음)를 1팩으로 셉니다.")
+            sq = c7.number_input("소분수", min_value=1, step=1, value=1, key="ml_sq",
+                                 help="1팩을 몇 개로 나눠 파는지. 통째로 팔면 1. 예: 80개 세트를 20개씩 나눠 팔면 4.")
+            _units = int(packs) * int(sq)
+            st.caption(f"📦 재고로 들어가는 수량: **{int(packs)}팩 × {int(sq)} = {_units}개**"
+                       + (f" · 1개 원가 {int(cost) // max(1, int(sq)):,}원" if int(sq) > 1 and int(cost) else "")
+                       + " — 주문 1건(1개)이 나갈 때마다 1개씩 줄어듭니다.")
             rdate = st.date_input("입고일", value=datetime.now(), key="ml_date")
             # 누가 돈을 냈나 — 본인 구매·대신 구매는 '결제됨' 재고가 되어 본인 주문으로
             # 나갈 때 다시 청구하지 않는다. 대신 구매는 입고와 함께 구매비용을 청구한다.
