@@ -115,8 +115,10 @@ export interface ItemsResp { date: string; items: Item[]; goods_total: number; i
 
 export interface DepRow {
   username: string; name: string; charged: number; spent: number; adjusted: number;
-  returned: number; balance: number; billed: number; other_paid: number; last_charge: string;
+  returned: number; stock_sold: number; balance: number; billed: number; other_paid: number; last_charge: string;
 }
+export interface CreditOrder { order_no: string; memo: string; net: number; billed: number | null; rows: number; last_date: string }
+export interface ReconRow { date: string; status: Status; amount: number; paid_at: string }
 export interface DepResp { rows: DepRow[]; totals: Record<string, number> }
 export interface DepHistRow {
   id: number; date: string; kind: string; kind_label: string; amount: number;
@@ -174,8 +176,17 @@ export const billing = {
   depositExcel: (u = '', from = '', to = '') =>
     download(`${B}/deposits-export?username=${encodeURIComponent(u)}&date_from=${from}&date_to=${to}`,
       `예치금내역_${u || '전체'}.xlsx`),
-  charge: (username: string, amount: number, tx_date: string, memo: string) =>
-    call<{ ok: boolean; balance: number }>('POST', `${B}/deposits/charge`, { username, amount, tx_date, memo }),
+  charge: (username: string, amount: number, tx_date: string, memo: string, again = false) =>
+    call<{ ok: boolean; balance: number }>('POST', `${B}/deposits/charge`, { username, amount, tx_date, memo, again }),
+  adjust: (username: string, amount: number, memo: string) =>
+    call<{ ok: boolean; balance: number }>('POST', `${B}/deposits/adjust`, { username, amount, memo }),
+  deleteEntry: (id: number) => call<{ ok: boolean; msg: string }>('POST', `${B}/deposits/delete`, { id }),
+  creditOrders: (u: string) =>
+    call<{ rows: CreditOrder[] }>('GET', `${B}/deposits/${encodeURIComponent(u)}/stock-credits`),
+  creditFix: (u: string, order_no: string, target: number, reason: string) =>
+    call<{ ok: boolean; diff: number; balance: number }>('POST', `${B}/deposits/${encodeURIComponent(u)}/stock-credit`,
+      { order_no, target, reason }),
+  recon: (u: string) => call<{ rows: ReconRow[] }>('GET', `${B}/deposits/${encodeURIComponent(u)}/recon`),
   unpaid: () => call<{ rows: UnpaidRow[]; total: number }>('GET', `${B}/unpaid`),
   users: () => call<{ rows: { username: string; name: string }[] }>('GET', `${B}/users`),
   user: (u: string, from = '', to = '') =>

@@ -465,13 +465,18 @@ def deposits(admin: dict = Depends(require_admin)):
             'username': u, 'name': names[u],
             'charged': _i(s.get('charged')), 'spent': _i(s.get('spent')),
             'adjusted': _i(s.get('adjusted')), 'returned': _i(s.get('returned')),
+            'stock_sold': _i(s.get('stock_sold')),
             'balance': _i(bal.get(u, 0)), 'billed': billed,
             'other_paid': billed - _i(s.get('spent')),
             'last_charge': str(s.get('last_charge') or ''),
         })
     rows.sort(key=lambda r: r['balance'])
-    return {'rows': rows, 'totals': {k: _i(v) for k, v in tt.items() if not isinstance(v, dict)},
-            'kind_label': _dep.KIND_LABEL}
+    totals = {k: _i(v) for k, v in tt.items() if not isinstance(v, dict)}
+    totals['stock_sold'] = _i((tt.get('by_kind') or {}).get('stock_credit'))
+    # 잔액 식이 닫히는지 — 안 닫히면 원장에 예상 못 한 종류의 행이 있다(Streamlit과 같은 검사)
+    totals['gap'] = (totals.get('charged', 0) - totals.get('spent', 0) + totals.get('adjusted', 0)
+                     + totals.get('returned', 0) - totals.get('net', 0))
+    return {'rows': rows, 'totals': totals, 'kind_label': _dep.KIND_LABEL}
 
 
 @router.get("/deposits/{username}")
@@ -541,19 +546,103 @@ class ChargeReq(BaseModel):
     amount: int
     tx_date: Optional[str] = None
     memo: str = ''
+    #: 같은 날 같은 금액 예치가 이미 있어도 등록(실제로 두 번 입금된 경우)
+    again: bool = False
 
 
 @router.post("/deposits/charge")
 def deposit_charge(req: ChargeReq, admin: dict = Depends(require_admin)):
-    """예치 등록 — 판매자가 보낸 돈."""
+    """예치 등록 — 판매자가 보낸 돈. 같은 날 같은 금액이 이미 있으면 막는다(두 번 누름 방지)."""
     if req.username not in _names():
         raise HTTPException(status_code=400, detail="없는 판매자입니다")
+    _d = _check_date(req.tx_date) if req.tx_date else str(date.today())
+    same = [r for r in (_dep.ledger(username=req.username, date_from=_d, date_to=_d) or [])
+            if r['kind'] == 'charge' and _i(r['amount']) == int(req.amount)]
+    if same and not req.again:
+        raise HTTPException(status_code=409, detail=(
+            f"{_d} {int(req.amount):,}원 예치가 이미 있습니다(등록 {str(same[0].get('created_at') or '')[:16]}) "
+            "— 등록하지 않았습니다. 실제로 두 번 입금됐으면 '한 번 더 등록'을 켜고 다시 누르세요."))
     r = _dep.charge(req.username, int(req.amount),
                     tx_date=_check_date(req.tx_date) if req.tx_date else None,
                     memo=req.memo, by=admin['username'])
     if not r.get('ok'):
         raise HTTPException(status_code=400, detail=r.get('msg') or '예치 등록 실패')
     return {'ok': True, 'balance': _i(r.get('balance'))}
+
+
+class AdjustReq(BaseModel):
+    username: str
+    amount: int
+    memo: str
+
+
+@router.post("/deposits/adjust")
+def deposit_adjust(req: AdjustReq, admin: dict = Depends(require_admin)):
+    """수동 조정 — 오입금·과입금 바로잡기. 사유 필수(db_deposit.adjust가 검사)."""
+    if req.username not in _names():
+        raise HTTPException(status_code=400, detail="판매자를 고르세요")
+    r = _dep.adjust(req.username, int(req.amount), req.memo, by=admin['username'])
+    if not r.get('ok'):
+        raise HTTPException(status_code=400, detail=r.get('msg') or '조정 실패')
+    return {'ok': True, 'balance': _i(r.get('balance'))}
+
+
+class DeleteReq(BaseModel):
+    id: int
+
+
+@router.post("/deposits/delete")
+def deposit_delete(req: DeleteReq, admin: dict = Depends(require_admin)):
+    """원장 한 줄 삭제 — 잘못 올린 예치·조정만(차감 관련 행은 db_deposit이 막는다)."""
+    ok, msg = _dep.delete_entry(int(req.id))
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {'ok': True, 'msg': msg}
+
+
+@router.get("/deposits/{username}/stock-credits")
+def stock_credits(username: str, admin: dict = Depends(require_admin)):
+    """재고 판매 적립 — 주문별 지금 적립 합과 그 주문 청구액(바로잡기 화면)."""
+    return {'rows': [{'order_no': o['order_no'], 'memo': o.get('memo') or '', 'net': _i(o['net']),
+                      'billed': (None if o.get('billed') is None else _i(o['billed'])),
+                      'rows': _i(o.get('rows')), 'last_date': str(o.get('last_date') or '')}
+                     for o in (_dep.stock_credit_orders(username) or [])]}
+
+
+class CreditFixReq(BaseModel):
+    order_no: str
+    target: int
+    reason: str
+
+
+@router.post("/deposits/{username}/stock-credit")
+def stock_credit_fix(username: str, req: CreditFixReq, admin: dict = Depends(require_admin)):
+    """재고 판매 적립 정정 — 줄을 지우지 않고 차액만 정정 줄로 남긴다."""
+    if not req.reason.strip():
+        raise HTTPException(status_code=400, detail="사유를 넣으세요")
+    r = _dep.stock_credit_set(username, req.order_no.strip(), int(req.target), req.reason,
+                              by=admin['username'])
+    if not r.get('ok'):
+        raise HTTPException(status_code=400, detail=r.get('msg') or '정정 실패')
+    return {'ok': True, 'diff': _i(r.get('diff')), 'balance': _i(_dep.balance(username))}
+
+
+@router.get("/deposits/{username}/recon")
+def deposit_recon(username: str, admin: dict = Depends(require_admin)):
+    """예치금 ↔ 청구 대조 — 예치금으로 내지 않은 청구가 어느 날 건인지(계좌입금·미입금·청구 전)."""
+    try:
+        depd = _dep.spend_dates(username)
+    except Exception:
+        depd = set()
+    rows = []
+    for i in (_ds.list_invoices('2000-01-01', '2999-12-31', username=username) or []):
+        d, amt = str(i['settle_date']), _i(i['total_amount'])
+        if not amt or d in depd:
+            continue
+        rows.append({'date': d, 'status': i['status'], 'amount': amt,
+                     'paid_at': str(i.get('paid_at') or '')[:16]})
+    rows.sort(key=lambda r: r['date'])
+    return {'rows': rows}
 
 
 # ── 미입금자 ─────────────────────────────────────────────────

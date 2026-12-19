@@ -60,7 +60,7 @@ export default function BillingPage() {
         {mounted && tab === 'unpaid' && <UnpaidTab onGoDay={d => { setJump(d); setDay(d); setTab('day'); }}
           onGoUser={u => { setJumpUser(u); setTab('user'); }} />}
         <p className="text-[11px] text-gray-400">
-          아직 기존 화면에서만 되는 것: 품목 삭제(오매칭) · 청구 전 초기화 · 사용자별 엑셀 · 월별 정리 · 정산 이력 · 예치금 수동 조정/삭제.
+          아직 기존 화면에서만 되는 것: 품목 수정·삭제(오매칭) · 청구 전 초기화 · 재고 보유자 적립(일별) · 월별 정리 · 정산 이력.
         </p>
       </main>
       <BottomNav />
