@@ -109,7 +109,22 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                                     key="kw_tool_q", label_visibility="collapsed")
             _kw_go = _kc2.button("🔎 검색", key="kw_tool_go", use_container_width=True, type="primary")
             # 검색 결과를 리스트에 누적 (같은 키워드 재검색 시 최신으로 갱신, 최근 검색이 위)
-            _kw_hist = st.session_state.setdefault('_kw_tool_hist', [])
+            # 새로고침(새 세션)에도 남도록 사용자 설정에 저장해 두고 처음 한 번 불러온다
+            if '_kw_tool_hist' not in st.session_state:
+                try:
+                    st.session_state['_kw_tool_hist'] = json.loads(
+                        get_setting(USERNAME, 'kw_tool_hist') or '[]') or []
+                except Exception:
+                    st.session_state['_kw_tool_hist'] = []
+            _kw_hist = st.session_state['_kw_tool_hist']
+
+            def _kw_save():
+                try:
+                    del _kw_hist[15:]          # 최근 15개 키워드만 보관
+                    set_setting(USERNAME, 'kw_tool_hist',
+                                json.dumps(_kw_hist, ensure_ascii=False, default=str))
+                except Exception:
+                    pass
             if _kw_go and _kw_q.strip():
                 _q = _kw_q.strip()
                 with st.spinner("네이버 검색광고·자동완성 조회 중..."):
@@ -138,6 +153,7 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 _kw_hist.insert(0, {'q': _q, 'rows': _rows, 'err': _kerr,
                                     'trend': _trend, 'terr': _terr,
                                     'ga': _ga, 'gaerr': _gaerr})
+                _kw_save()
                 st.rerun()
 
             if not _kw_hist:
@@ -150,6 +166,7 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                 _hc1.markdown(f"**🔎 {_h['q']}** — {_n}개")
                 if _hc2.button("🗑 삭제", key=f"kw_del_{_hi}_{_h['q']}", use_container_width=True):
                     _kw_hist[:] = [x for x in _kw_hist if x['q'] != _h['q']]
+                    _kw_save()
                     st.rerun()
                 if _h.get('err'):
                     st.error(f"❌ 조회 실패: {_h['err']}")

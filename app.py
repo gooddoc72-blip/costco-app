@@ -651,6 +651,23 @@ if _pending_tab:
     if _target_pg is not None:
         st.switch_page(_target_pg)
 
+# 새로고침하면 홈으로 가던 문제 — 지금 메뉴를 주소(?p=메뉴이름)에 적어 두고,
+#   새 세션의 첫 실행에서 그 메뉴로 되돌린다. 로그인 rerun 중 경로가 사라져도 p는 남는다.
+_restore_pg = None
+try:
+    _cur_title = getattr(pg, 'title', '') or ''
+    if not st.session_state.get('_page_restored'):
+        st.session_state['_page_restored'] = True
+        _want = st.query_params.get('p')
+        if _want and _want != _cur_title and _want in _title_to_page and not _pending_tab:
+            _restore_pg = _title_to_page[_want]
+    if _restore_pg is None and _cur_title and st.query_params.get('p') != _cur_title:
+        st.query_params['p'] = _cur_title
+except Exception:
+    _restore_pg = None
+if _restore_pg is not None:
+    st.switch_page(_restore_pg)      # try 밖에서 — 페이지 전환 신호를 except가 삼키지 않게
+
 # ── 저장하지 않은 변경 경고 (메뉴 이동 직후 모달) ──
 # Streamlit은 이동 자체를 막지 못하므로, 떠난 페이지에 미저장이 있으면 이동 직후 1회 경고.
 # (데이터는 세션에 남아 있어 돌아가서 저장 가능)
