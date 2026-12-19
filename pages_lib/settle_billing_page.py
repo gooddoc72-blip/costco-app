@@ -545,7 +545,21 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
     } for i in invs]
     # 날짜마다 펼침 한 줄 — 누르면 그날 품목 내역이 바로 아래로 열린다.
     # (전엔 표 행 선택 → 접힌 박스를 또 펼쳐야 해서 내역이 없는 줄 알았다)
-    st.caption("👇 날짜를 누르면 그날 품목 내역이 펼쳐집니다.")
+    st.caption("👇 날짜를 누르면 그날 품목 내역이 펼쳐집니다. · 예치금 잔액 = 그날 차감까지 "
+               "통장처럼 쌓은 잔액(그 뒤 입금은 안 들어감)")
+    # 날짜별 '그날 차감 후 잔액' — 예치 내역(통장)과 같은 순서(날짜, 등록순)로 누적한다.
+    #   12/10엔 이게 마이너스로 보여 '현재 잔액'으로 바꿨는데, 그러면 모든 날이 같은
+    #   숫자(12/19 김미진 149,440)라 뜻이 없었다 → 다시 그날 기준으로, 마이너스면 설명을 붙인다.
+    _bal_on = {}
+    try:
+        _run = 0
+        for _lr in sorted(_dep.ledger(username=_u, limit=10000) or [],
+                          key=lambda x: (str(x['tx_date'])[:10], int(x['id']))):
+            _run += int(_lr['amount'] or 0)
+            if _lr['kind'] == 'spend' and _lr.get('settle_date'):
+                _bal_on[str(_lr['settle_date'])] = _run
+    except Exception:
+        _bal_on = {}
     for i, r in zip(invs, _rows):
         _sd = i['settle_date']
         _lbl = (f"📅 **{_sd}** · {r['상태']} · 품목 {r['품목']}개 · "
@@ -556,7 +570,10 @@ def _tab_user(USERNAME, dmap, fixed_user=None):
                    if _chg_day.get(_sd) else "")
                 # 날짜별 '차감 직후 잔액'은 나중에 넣은 예치금이 빠져 마이너스로 보였다(12/10)
                 #   → 지금 예치금 잔액(전체 입금 − 전체 차감)을 보여 준다
-                + (f" → 예치금 잔액 **{fmt(_bal)}원**" if _ded.get(_sd) else ""))
+                + ((f" → 차감 후 잔액 **{fmt(_bal_on[_sd])}원**"
+                    + (" (부족 — 뒤에 넣은 예치금으로 메움)" if _bal_on[_sd] < 0 else ""))
+                   if _ded.get(_sd) and _sd in _bal_on else
+                   (f" → 예치금 잔액 **{fmt(_bal)}원**(현재)" if _ded.get(_sd) else "")))
         _box = st.expander(_lbl, expanded=False)
         _meta = " · ".join(x for x in (
             f"청구 {r['청구일시']}" if r['청구일시'] else "",
