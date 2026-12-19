@@ -139,6 +139,26 @@ export interface ReceiptOriginal {
   receipts: { receipt_date: string; rows: { product_no: string; name: string; qty: number; mine: number;
     list_price: number; discount: number; unit_price: number; amount: number }[] }[];
 }
+export interface MonthRow { username: string; name: string; total: number; paid: number; unpaid: number; days: number; ship: number }
+export interface OnlineRow {
+  settle_date: string; username: string; name: string; order_no: string; recipient: string;
+  product_name: string; qty: number; unit_price: number; amount: number; memo: string;
+}
+export interface MonthResp { ym: string; rows: MonthRow[]; online: OnlineRow[]; online_actual: number }
+export interface MonthUser {
+  username: string; name: string;
+  days: { settle_date: string; status: string; pay: 'deposit' | 'account' | 'unpaid' | 'draft'; item_count: number;
+    total: number; paid_amount: number; ship: number; billed_at: string; paid_at: string }[];
+  deposit: { charged: number; spent: number; account: number; net: number; balance: number };
+  ledger: { tx_date: string; kind: string; amount: number; settle_date: string; memo: string; by: string }[];
+  items: { settle_date: string; source: string; product_name: string; product_no: string; qty: number;
+    unit_price: number; amount: number; order_no: string }[];
+}
+export interface HistoryDate {
+  settle_date: string; users: number; total: number; billed: number; paid: number;
+  invoices: { username: string; name: string; status: string; item_count: number; total: number }[];
+  basis: { name: string; by: Record<string, { n: number; amount: number }> }[];
+}
 export interface CreditOrder { order_no: string; memo: string; net: number; billed: number | null; rows: number; last_date: string }
 export interface ReconRow { date: string; status: Status; amount: number; paid_at: string }
 export interface DepResp { rows: DepRow[]; totals: Record<string, number> }
@@ -204,6 +224,12 @@ export const billing = {
     call<{ rows: EditResult[]; change: number }>('POST', `${B}/day/${d}/items/${encodeURIComponent(u)}/edit/apply`, { specs, expect }),
   receiptOriginal: (d: string, u: string) =>
     call<ReceiptOriginal>('GET', `${B}/day/${d}/receipt-original/${encodeURIComponent(u)}`),
+  month: (ym: string) => call<MonthResp>('GET', `${B}/month/${ym}`),
+  monthOnlineActual: (ym: string, amount: number) => call<{ ok: boolean }>('POST', `${B}/month/${ym}/online-actual`, { amount }),
+  monthUser: (ym: string, u: string) => call<MonthUser>('GET', `${B}/month/${ym}/user/${encodeURIComponent(u)}`),
+  history: () => call<{ dates: HistoryDate[] }>('GET', `${B}/history`),
+  historyCancel: (d: string) => call<{ deleted: number; kept: string[] }>('POST', `${B}/history/${d}/cancel`),
+  historyCleanup: () => call<{ removed: number; checked: number }>('POST', `${B}/history/cleanup-orphans`),
   deposits: () => call<DepResp>('GET', `${B}/deposits`),
   depositHistory: (u: string, from = '', to = '') =>
     call<DepHistResp>('GET', `${B}/deposits/${encodeURIComponent(u)}?date_from=${from}&date_to=${to}`),

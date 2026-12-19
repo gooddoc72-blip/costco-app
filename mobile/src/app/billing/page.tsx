@@ -16,6 +16,8 @@ import DayTab from '@/components/billing/DayTab';
 import DepositTab from '@/components/billing/DepositTab';
 import UnpaidTab from '@/components/billing/UnpaidTab';
 import UserTab from '@/components/billing/UserTab';
+import MonthTab from '@/components/billing/MonthTab';
+import HistoryTab from '@/components/billing/HistoryTab';
 import { useMounted, useUrlState } from '@/hooks/useUrlState';
 
 const TABS = [
@@ -23,6 +25,8 @@ const TABS = [
   { key: 'user', label: '👤 사용자별 입금' },
   { key: 'deposit', label: '💳 예치금' },
   { key: 'unpaid', label: '🔴 미입금자' },
+  { key: 'month', label: '📆 월별 정리' },
+  { key: 'history', label: '📚 정산 이력' },
 ] as const;
 type TabKey = typeof TABS[number]['key'];
 
@@ -35,6 +39,7 @@ export default function BillingPage() {
   const [jump, setJump] = useState<string>('');
   const [jumpUser, setJumpUser] = useState<string>('');
   const mounted = useMounted();
+  const goDay = (d: string) => { setJump(d); setDay(d); setTab('day'); };
 
   return (
     <>
@@ -59,9 +64,8 @@ export default function BillingPage() {
         {mounted && tab === 'deposit' && <DepositTab />}
         {mounted && tab === 'unpaid' && <UnpaidTab onGoDay={d => { setJump(d); setDay(d); setTab('day'); }}
           onGoUser={u => { setJumpUser(u); setTab('user'); }} />}
-        <p className="text-[11px] text-gray-400">
-          아직 기존 화면에서만 되는 것: 월별 정리 · 정산 이력.
-        </p>
+        {mounted && tab === 'month' && <MonthTab onGoDay={goDay} />}
+        {mounted && tab === 'history' && <HistoryTab onGoDay={goDay} />}
       </main>
       <BottomNav />
     </>

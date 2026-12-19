@@ -399,6 +399,166 @@ def receipt_original(settle_date: str, username: str, admin: dict = Depends(requ
     return {'receipts': out}
 
 
+# ── 📆 월별 정리 · 📚 정산 이력 ──
+def _check_ym(ym: str) -> tuple:
+    import calendar
+    if not re.fullmatch(r"\d{4}-\d{2}", ym or '') or not 1 <= int(ym[5:7]) <= 12:
+        raise HTTPException(status_code=400, detail="년월 형식이 올바르지 않습니다 (예: 2026-09)")
+    last = calendar.monthrange(int(ym[:4]), int(ym[5:7]))[1]
+    return '%s-01' % ym, '%s-%02d' % (ym, last), last
+
+
+def _ship_counts(users: list, ym: str, last: int) -> dict:
+    """{(user, date): 발송건} — 택배비 청구와 같은 기준(주문번호 중복 제거·온라인몰 제외)."""
+    out = {}
+    try:
+        import settle_core as _sc
+        for d in range(1, last + 1):
+            dt = '%s-%02d' % (ym, d)
+            for u, f in (_sc.fees_for_users(users, dt) or {}).items():
+                c = _i(f.get('ship_count'))
+                if c:
+                    out[(u, dt)] = c
+    except Exception:
+        pass
+    return out
+
+
+@router.get("/month/{ym}")
+def month(ym: str, admin: dict = Depends(require_admin)):
+    """그달 판매자별 청구·입금·발송건 + 온라인몰 직배송(카드 명세서와 맞춰 보는 자리)."""
+    f, t, last = _check_ym(ym)
+    names = _names()
+    summ = _ds.monthly_summary(ym) or {}
+    ship = _ship_counts(list(summ), ym, last)
+    rows = [{'username': u, 'name': names.get(u, u), 'total': _i(e['total']), 'paid': _i(e['paid']),
+             'unpaid': _i(e['unpaid']), 'days': _i(e['days']),
+             'ship': sum(v for (uu, _d), v in ship.items() if uu == u)}
+            for u, e in sorted(summ.items(), key=lambda kv: -kv[1]['total'])]
+    online = []
+    try:
+        import db_online_purchase as _op
+        for r in sorted(_op.list_range(f, t) or [], key=lambda x: (str(x.get('settle_date') or ''), str(x.get('username') or ''))):
+            u = str(r.get('username') or '')
+            online.append({'settle_date': str(r.get('settle_date') or ''), 'username': u, 'name': names.get(u, u),
+                           'order_no': str(r.get('order_no') or ''), 'recipient': str(r.get('recipient') or ''),
+                           'product_name': str(r.get('product_name') or ''), 'qty': _i(r.get('qty')) or 1,
+                           'unit_price': _i(r.get('unit_price')), 'amount': _i(r.get('amount')),
+                           'memo': str(r.get('memo') or '')})
+    except Exception:
+        pass
+    from db import get_global_setting
+    try:
+        actual = int(float(get_global_setting('online_actual_%s' % ym) or 0))
+    except (TypeError, ValueError):
+        actual = 0
+    return {'ym': ym, 'rows': rows, 'online': online, 'online_actual': actual}
+
+
+class AmountReq(BaseModel):
+    amount: int
+
+
+@router.post("/month/{ym}/online-actual")
+def month_online_actual(ym: str, req: AmountReq, admin: dict = Depends(require_admin)):
+    """실제 온라인몰 결제액(카드 명세서 합계)을 적어 둔다 — 차액이 늘 보이게."""
+    _check_ym(ym)
+    from db import set_global_setting
+    set_global_setting('online_actual_%s' % ym, str(max(0, int(req.amount))))
+    return {'ok': True}
+
+
+@router.get("/month/{ym}/user/{username}")
+def month_user(ym: str, username: str, admin: dict = Depends(require_admin)):
+    """한 판매자의 그달 — 일별 청구·결제수단 · 예치금 흐름 · 품목."""
+    f, t, last = _check_ym(ym)
+    invs = _ds.list_invoices(f, t, username=username) or []
+    try:
+        spd = set(_dep.spend_dates(username) or [])
+    except Exception:
+        spd = set()
+    ship = _ship_counts([username], ym, last) if invs else {}
+
+    def pay(i):
+        d = str(i['settle_date'])
+        if d in spd:
+            return 'deposit'
+        if i['status'] == 'paid':
+            return 'account'
+        return 'unpaid' if i['status'] == 'billed' else 'draft'
+    days = [{'settle_date': str(i['settle_date']), 'status': i['status'], 'pay': pay(i),
+             'item_count': _i(i['item_count']), 'total': _i(i['total_amount']), 'paid_amount': _i(i['paid_amount']),
+             'ship': ship.get((username, str(i['settle_date'])), 0),
+             'billed_at': str(i['billed_at'] or '')[:16], 'paid_at': str(i['paid_at'] or '')[:16]}
+            for i in sorted(invs, key=lambda x: str(x['settle_date']))]
+    try:
+        mt = _dep.totals(date_from=f, date_to=t, username=username)
+    except Exception:
+        mt = {'charged': 0, 'spent': 0, 'net': 0}
+    try:
+        bal = _dep.balance(username)
+    except Exception:
+        bal = 0
+    acct = sum(_i(i['paid_amount']) for i in invs if i['status'] == 'paid' and str(i['settle_date']) not in spd)
+    try:
+        lg = _dep.ledger(username=username, date_from=f, date_to=t) or []
+    except Exception:
+        lg = []
+    ledger = [{'tx_date': str(r['tx_date']), 'kind': _dep.KIND_LABEL.get(r['kind'], r['kind']), 'amount': _i(r['amount']),
+               'settle_date': str(r['settle_date'] or ''), 'memo': str(r['memo'] or ''), 'by': str(r['created_by'] or '')}
+              for r in sorted(lg, key=lambda x: (str(x['tx_date']), int(x['id'])))]
+    items = [{'settle_date': str(it['settle_date']), 'source': _ds.SOURCE_LABEL.get(it['source'], it['source']),
+              'product_name': str(it['product_name'] or ''), 'product_no': str(it['product_no'] or ''),
+              'qty': _i(it['qty']) or 1, 'unit_price': _i(it['unit_price']), 'amount': _i(it['amount']),
+              'order_no': str(it['order_no'] or '')}
+             for it in (_ds.get_items_range(f, t, username=username) or [])]
+    return {'username': username, 'name': _names().get(username, username), 'days': days,
+            'deposit': {'charged': _i(mt.get('charged')), 'spent': _i(mt.get('spent')), 'account': acct,
+                        'net': _i(mt.get('net')), 'balance': _i(bal)},
+            'ledger': ledger, 'items': items}
+
+
+@router.get("/history")
+def history(admin: dict = Depends(require_admin)):
+    """정산 이력(최근 30일) — 날짜별 청구서와 청구 근거(영수증·재고·수동) 분해."""
+    names = _names()
+    out = []
+    for b in (_ds.settled_dates(limit=30) or []):
+        d = str(b['settle_date'])
+        invs = [{'username': i['username'], 'name': names.get(i['username'], i['username']),
+                 'status': i['status'], 'item_count': _i(i['item_count']), 'total': _i(i['total_amount'])}
+                for i in (_ds.list_invoices(d) or [])]
+        basis = {}
+        for it in (_ds.get_items(d) or []):
+            e = basis.setdefault(it['username'], {})
+            k = _ds.SOURCE_LABEL.get(it['source'], it['source'])
+            c = e.setdefault(k, [0, 0])
+            c[0] += 1
+            c[1] += _i(it['amount'])
+        out.append({'settle_date': d, 'users': _i(b['users']), 'total': _i(b['total']),
+                    'billed': _i(b['billed']), 'paid': _i(b['paid']), 'invoices': invs,
+                    'basis': [{'name': names.get(u, u), 'by': {k: {'n': v[0], 'amount': v[1]} for k, v in e.items()}}
+                              for u, e in sorted(basis.items())]})
+    return {'dates': out}
+
+
+@router.post("/history/{settle_date}/cancel")
+def history_cancel(settle_date: str, admin: dict = Depends(require_admin)):
+    """이 날짜 정산 취소 — 품목·청구서를 지운다. 입금완료 사용자는 남는다."""
+    ds = _check_date(settle_date)
+    n, kept = _ds.delete_settlement(ds)
+    names = _names()
+    return {'deleted': _i(n), 'kept': [names.get(u, u) for u in (kept or [])]}
+
+
+@router.post("/history/cleanup-orphans")
+def history_cleanup(admin: dict = Depends(require_admin)):
+    """사용자가 지운(이제 없는) 주문을 정산 내역에서 정리."""
+    from receipt_settle import cleanup_orphan_settlements
+    r = cleanup_orphan_settlements() or {}
+    return {'removed': _i(r.get('removed')), 'checked': _i(r.get('checked'))}
+
+
 class BillReq(BaseModel):
     usernames: list[str]
 
