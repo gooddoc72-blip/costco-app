@@ -68,3 +68,79 @@ def reconcile_undo(log_id: int, user: dict = Depends(require_admin)):
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"ok": True, "msg": msg}
+
+
+# ── ➕ 수동 입고 · ↩️ 입고 취소 (stock_ops) — 규칙은 Streamlit 재고 관리와 같다 ──
+from pydantic import BaseModel  # noqa: E402
+
+import stock_ops as so  # noqa: E402
+
+
+def _op(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except so.OpError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/products")
+def products(q: str = Query("", max_length=80), user: dict = Depends(require_login)):
+    """입고할 상품 찾기 — 영수증 구매이력·가격DB·제품DB. 판매자는 본인 제품DB만."""
+    if not q.strip():
+        return {"rows": []}
+    from product_search import search_products
+    only = None if user.get("is_admin") else user["username"]
+    return {"rows": search_products(q, only_owner=only)[:40]}
+
+
+@router.get("/users")
+def users(_: dict = Depends(require_admin)):
+    from db import get_all_users
+    return {"rows": [{"username": u["username"], "name": u.get("display_name") or u["username"]}
+                     for u in get_all_users() if u.get("status", "active") == "active"]}
+
+
+class LotIn(BaseModel):
+    name: str
+    pno: str
+    owner: str = ""
+    cost: int = 0
+    list_price: int = 0
+    packs: int = 1
+    split: int = 1
+    date: str = ""
+    kind: str = "self"
+
+
+@router.post("/lots")
+def lot_add(body: LotIn, user: dict = Depends(require_login)):
+    admin = bool(user.get("is_admin"))
+    return _op(so.manual_in, name=body.name, pno=body.pno, owner=body.owner, cost=body.cost,
+               packs=body.packs, split=body.split, list_price=body.list_price, date=body.date,
+               kind=body.kind, by=user["username"], self_only=not admin)
+
+
+@router.get("/lots")
+def lot_list(owner: str = "", date: str = "", user: dict = Depends(require_login)):
+    if not user.get("is_admin"):
+        return {"rows": so.list_lots(mine_only_user=user["username"]), "dates": []}
+    return {"rows": so.list_lots(owner=owner, date=date), "dates": so.lot_dates()}
+
+
+class Ids(BaseModel):
+    ids: list[int]
+
+
+@router.post("/lots/delete")
+def lot_delete(body: Ids, user: dict = Depends(require_login)):
+    only = "" if user.get("is_admin") else user["username"]
+    return _op(so.undo_lots, body.ids, only_user=only)
+
+
+class Paid(BaseModel):
+    paid: bool
+
+
+@router.post("/lots/{lot_id}/paid")
+def lot_paid(lot_id: int, body: Paid, _: dict = Depends(require_admin)):
+    return {"ok": so.set_paid(lot_id, body.paid)}

@@ -15,8 +15,9 @@ import Header from '@/components/Header';
 import BottomNav from '@/components/BottomNav';
 import { stock, StOverview, StCard, StSearch, StChecks, StLot, StMove, StRecRow } from '@/lib/client/stock';
 import { num } from '@/lib/fmt';
+import IntakeTab from '@/components/stock/IntakeTab';
 
-type Tab = 'user' | 'search' | 'checks' | 'auto';
+type Tab = 'user' | 'in' | 'search' | 'checks' | 'auto';
 
 const KIND_LABEL: Record<string, string> = {
   math: '장부 불일치', dup: '중복 입고 의심', cancel: '취소 주문 차감', return: '반품 미등록',
@@ -36,11 +37,19 @@ export default function StockPage() {
     stock.me().then(m => {
       setMe(m);
       const t = (p.get('tab') as Tab) || 'user';
-      setTab(m.is_admin ? t : 'user');
+      setTab(m.is_admin || t === 'in' ? t : 'user');
       setUser(p.get('u') || (m.is_admin ? '' : m.username));
       setQ(p.get('q') || '');
     }).catch(e => setErr(e.message || String(e)));
   }, []);
+
+  // 탭을 주소에 남긴다 — 새로고침해도 보던 탭 그대로
+  useEffect(() => {
+    if (!me) return;
+    const u = new URL(window.location.href);
+    if (tab === 'user') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab);
+    window.history.replaceState(window.history.state, '', u.toString());
+  }, [tab, me]);
 
   const openUser = (u: string) => { setUser(u); setTab('user'); window.scrollTo(0, 0); };
   const openSearch = (s: string) => { setQ(s); setTab('search'); window.scrollTo(0, 0); };
@@ -51,9 +60,12 @@ export default function StockPage() {
         <a href="/app/" className="text-xs text-gray-500 underline">재고 고치기(기존 화면)</a>
       } />
       <main className="px-3 md:px-6 pt-3 pb-24 space-y-4">
-        {me?.is_admin && (
-          <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit">
-            {([['user', '👤 사용자별'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']] as [Tab, string][]).map(([t, l]) => (
+        {me && (
+          <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit flex-wrap">
+            {(me.is_admin
+              ? [['user', '👤 사용자별'], ['in', '➕ 입고·취소'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']]
+              : [['user', '📦 내 재고'], ['in', '➕ 내 재고 입고']]
+            ).map(([t, l]) => [t as Tab, l] as [Tab, string]).map(([t, l]) => (
               <button key={t} onClick={() => setTab(t)}
                 className={clsx('px-3 py-1.5 rounded-md text-sm', tab === t ? 'bg-white shadow font-bold' : 'text-gray-600')}>{l}</button>
             ))}
@@ -61,6 +73,7 @@ export default function StockPage() {
         )}
         {err && <div className="bg-red-50 text-red-700 p-3 rounded-lg text-sm">❌ {err}</div>}
         {me && tab === 'user' && <UserTab admin={me.is_admin} user={user} setUser={setUser} onErr={setErr} openSearch={openSearch} />}
+        {me && tab === 'in' && <IntakeTab admin={me.is_admin} />}
         {me?.is_admin && tab === 'search' && <SearchTab q={q} setQ={setQ} onErr={setErr} openUser={openUser} />}
         {me?.is_admin && tab === 'checks' && <ChecksTab onErr={setErr} openUser={openUser} openSearch={openSearch} />}
         {me?.is_admin && tab === 'auto' && <AutoTab onErr={setErr} openSearch={openSearch} />}

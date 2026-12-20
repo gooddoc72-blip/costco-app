@@ -49,6 +49,22 @@ export interface StRecRow {
   dispatched_at: string; reason: string; undone_at: string; undone_by: string;
 }
 
+// ── ➕ 수동 입고 · ↩️ 입고 취소 (stock_ops) ──
+export interface StProduct {
+  product_no: string; name: string; paid?: number; list?: number; receipt_date?: string;
+  store?: number; owner?: string; online?: boolean; pno_from?: string; pno_guess?: boolean;
+}
+export interface StLotIn {
+  name: string; pno: string; owner?: string; cost: number; list_price?: number;
+  packs: number; split: number; date: string; kind: 'self' | 'bill' | 'old';
+}
+export interface StLotRow {
+  id: number; received_at: string; owner: string; product_no: string; product_name: string;
+  qty_in: number; qty_left: number; split_qty: number; packs: number; pack_cost: number;
+  used: number; paid: number; source: string; can_delete: boolean;
+}
+export interface StUndo { deleted: number; skipped: { id: number; reason: string }[]; unbilled: number; kept_paid: number[] }
+
 const B = '/api/stock';
 export const stock = {
   me: () => call<{ username: string; is_admin: boolean }>('GET', `${B}/me`),
@@ -60,4 +76,11 @@ export const stock = {
   recHistory: (days = 60) => call<{ rows: StRecRow[]; start: string; labels: Record<string, string> }>('GET', `${B}/reconcile?days=${days}`),
   recRun: () => call<{ restored: number; consumed: number; error: string }>('POST', `${B}/reconcile/run`),
   recUndo: (id: number) => call<{ ok: boolean; msg: string }>('POST', `${B}/reconcile/${id}/undo`),
+  // 수동 입고·입고 취소 — 장부를 바꾼다. 판매자는 본인 앞 '본인 구매'만, 본인이 넣은 입고만 취소.
+  products: (q: string) => call<{ rows: StProduct[] }>('GET', `${B}/products?q=${encodeURIComponent(q)}`),
+  users: () => call<{ rows: { username: string; name: string }[] }>('GET', `${B}/users`),
+  lotAdd: (b: StLotIn) => call<{ lot_id: number; units: number; billed: number; bill_error: string }>('POST', `${B}/lots`, b),
+  lots: (owner = '', date = '') => call<{ rows: StLotRow[]; dates: string[] }>('GET', `${B}/lots?owner=${encodeURIComponent(owner)}&date=${encodeURIComponent(date)}`),
+  lotDelete: (ids: number[]) => call<StUndo>('POST', `${B}/lots/delete`, { ids }),
+  lotPaid: (id: number, paid: boolean) => call<{ ok: boolean }>('POST', `${B}/lots/${id}/paid`, { paid }),
 };
