@@ -274,3 +274,31 @@ def transfer(*, owner, pno, to, qty, unit, order_ref='', deduct=True, by='', lab
         else:
             out['deduct_error'] = str(d.get('msg') or '판매자 예치금 차감 실패')
     return out
+
+
+# ── 💳 타인 재고 판매 정산 장부 (inventory_page._admin_settlement 규칙) ──
+def ledger_list() -> dict:
+    """판매자에게 받아 보유자에게 줄 것(PENDING) — 보유자×판매자×상품 한 줄 + 차감 건별 내역.
+    금액 = 구입가 × 수량 + 웃돈. 영수증 정산에서 확정된 건은 보유자 예치금에 자동 적립되고 닫힌다."""
+    rows = []
+    for r in dbi.get_cross_settlement_summary('PENDING') or []:
+        mv = dbi.get_cross_moves(r['owner'], r['seller'], r['product_no']) or []
+        rows.append({
+            'owner': str(r['owner']), 'seller': str(r['seller']), 'product_no': str(r['product_no'] or ''),
+            'product_name': next((str(m['product_name']) for m in mv if m.get('product_name')), ''),
+            'qty': int(r['qty'] or 0), 'surcharge': int(r['surcharge'] or 0), 'payable': int(r['payable'] or 0),
+            'moves': [{'dispatched_at': str(m.get('dispatched_at') or '')[:16], 'order_no': str(m.get('order_no') or ''),
+                       'product_name': str(m.get('product_name') or ''), 'qty': int(m.get('qty') or 0),
+                       'unit_cost': int(m.get('unit_cost') or 0), 'surcharge': int(m.get('surcharge') or 0),
+                       'amount': int(m.get('unit_cost') or 0) * int(m.get('qty') or 0) + int(m.get('surcharge') or 0),
+                       'lot_received_at': str(m.get('lot_received_at') or '')[:10],
+                       'platform': str(m.get('platform') or '')} for m in mv],
+        })
+    return {'rows': rows, 'total': sum(r['payable'] for r in rows)}
+
+
+def ledger_settle(owner, seller, pno) -> int:
+    """정산완료 — 그 보유자×판매자×상품의 PENDING 차감을 SETTLED로."""
+    if not str(owner or '').strip() or not str(seller or '').strip():
+        raise OpError('보유자와 판매자가 필요합니다')
+    return dbi.mark_cross_settled(str(owner).strip(), str(seller).strip(), str(pno or '').strip() or None)

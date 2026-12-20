@@ -211,3 +211,25 @@ def transfer(body: XferIn, user: dict = Depends(require_admin)):
     label = lambda u: f"{nm[u]} ({u})" if nm.get(u) and nm[u] != u else u
     return _op(so.transfer, owner=body.owner, pno=body.pno, to=body.to, qty=body.qty, unit=body.unit,
                order_ref=body.order_ref, deduct=body.deduct, by=user["username"], label=label)
+
+
+# ── 💳 타인 재고 판매 정산 장부 (관리자) ──
+@router.get("/ledger")
+def ledger(_: dict = Depends(require_admin)):
+    try:
+        from db import get_all_users
+        nm = {u["username"]: str(u.get("display_name") or "").strip() or u["username"] for u in get_all_users()}
+    except Exception:
+        nm = {}
+    return {**so.ledger_list(), "names": nm}
+
+
+class LedgerKey(BaseModel):
+    owner: str
+    seller: str
+    pno: str = ""
+
+
+@router.post("/ledger/settle")
+def ledger_settle(body: LedgerKey, _: dict = Depends(require_admin)):
+    return {"settled": _op(so.ledger_settle, body.owner, body.seller, body.pno)}

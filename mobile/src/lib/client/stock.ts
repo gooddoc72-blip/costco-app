@@ -65,6 +65,8 @@ export interface StLotRow {
 }
 export interface StOwnerItem { product_no: string; product_name: string; qty_left: number; unit_cost: number; list_price?: number; xfer_unit?: number }
 export interface StXferIn { owner: string; pno: string; to: string; qty: number; unit: number; order_ref?: string; deduct: boolean }
+export interface StLedgerMove { dispatched_at: string; order_no: string; product_name: string; qty: number; unit_cost: number; surcharge: number; amount: number; lot_received_at: string; platform: string }
+export interface StLedgerRow { owner: string; seller: string; product_no: string; product_name: string; qty: number; surcharge: number; payable: number; moves: StLedgerMove[] }
 export interface StXfer { key: string; amount: number; credited: number; deducted: number; deduct_error: string }
 export interface StAdjIn {
   owner: string; pno: string; qty: number; reason: string; name?: string; cost?: number; split?: number;
@@ -98,4 +100,6 @@ export const stock = {
   borrow: (owner: string) => call<{ rows: StBorrow[]; targets: StOwnerItem[] }>('GET', `${B}/borrow?owner=${encodeURIComponent(owner)}`),
   borrowMerge: (owner: string, items: { id: number; pno: string }[]) => call<StMerge>('POST', `${B}/borrow/merge`, { owner, items }),
   transfer: (b: StXferIn) => call<StXfer>('POST', `${B}/transfer`, b),
+  ledger: () => call<{ rows: StLedgerRow[]; total: number; names: Record<string, string> }>('GET', `${B}/ledger`),
+  ledgerSettle: (owner: string, seller: string, pno: string) => call<{ settled: number }>('POST', `${B}/ledger/settle`, { owner, seller, pno }),
 };

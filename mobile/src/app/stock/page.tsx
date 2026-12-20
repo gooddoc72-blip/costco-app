@@ -16,8 +16,9 @@ import BottomNav from '@/components/BottomNav';
 import { stock, StOverview, StCard, StSearch, StChecks, StLot, StMove, StRecRow } from '@/lib/client/stock';
 import { num } from '@/lib/fmt';
 import IntakeTab from '@/components/stock/IntakeTab';
+import LedgerTab from '@/components/stock/LedgerTab';
 
-type Tab = 'user' | 'in' | 'search' | 'checks' | 'auto';
+type Tab = 'user' | 'in' | 'ledger' | 'search' | 'checks' | 'auto';
 
 const KIND_LABEL: Record<string, string> = {
   math: '장부 불일치', dup: '중복 입고 의심', cancel: '취소 주문 차감', return: '반품 미등록',
@@ -63,7 +64,7 @@ export default function StockPage() {
         {me && (
           <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit flex-wrap">
             {(me.is_admin
-              ? [['user', '👤 사용자별'], ['in', '➕ 입고·고치기'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']]
+              ? [['user', '👤 사용자별'], ['in', '➕ 입고·고치기'], ['ledger', '💳 정산 장부'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']]
               : [['user', '📦 내 재고'], ['in', '➕ 내 재고 입고']]
             ).map(([t, l]) => [t as Tab, l] as [Tab, string]).map(([t, l]) => (
               <button key={t} onClick={() => setTab(t)}
@@ -74,6 +75,7 @@ export default function StockPage() {
         {err && <div className="bg-red-50 text-red-700 p-3 rounded-lg text-sm">❌ {err}</div>}
         {me && tab === 'user' && <UserTab admin={me.is_admin} user={user} setUser={setUser} onErr={setErr} openSearch={openSearch} />}
         {me && tab === 'in' && <IntakeTab admin={me.is_admin} />}
+        {me?.is_admin && tab === 'ledger' && <LedgerTab />}
         {me?.is_admin && tab === 'search' && <SearchTab q={q} setQ={setQ} onErr={setErr} openUser={openUser} />}
         {me?.is_admin && tab === 'checks' && <ChecksTab onErr={setErr} openUser={openUser} openSearch={openSearch} />}
         {me?.is_admin && tab === 'auto' && <AutoTab onErr={setErr} openSearch={openSearch} />}
