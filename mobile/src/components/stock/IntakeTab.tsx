@@ -6,9 +6,11 @@
  * 관리자: 보유자·입고 종류(본인 구매/대신 구매·지금 청구/나갈 때 청구)를 고른다. 모든 입고 취소.
  * 판매자: 본인 앞으로 '본인이 직접 구매(청구 없음)'만. 본인이 직접 넣은 입고만 취소.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { stock, StProduct, StLotRow } from '@/lib/client/stock';
 import { num } from '@/lib/fmt';
+import OwnerPicker from './OwnerPicker';
+import AdjustPanel from './AdjustPanel';
 
 const today = () => {
   const d = new Date(); const z = (n: number) => String(n).padStart(2, '0');
@@ -32,6 +34,7 @@ export default function IntakeTab({ admin, onDone }: { admin: boolean; onDone?: 
   return (
     <div className="space-y-4">
       <IntakeForm admin={admin} onDone={onDone} />
+      {admin && <AdjustPanel />}
       <UndoPanel admin={admin} />
     </div>
   );
@@ -44,7 +47,6 @@ function IntakeForm({ admin, onDone }: { admin: boolean; onDone?: () => void }) 
   const [searching, setSearching] = useState(false);
   const [sel, setSel] = useState<StProduct | null>(null);
   const [users, setUsers] = useState<{ username: string; name: string }[]>([]);
-  const [ownerQ, setOwnerQ] = useState('');
   const [owner, setOwner] = useState('');
   const [name, setName] = useState('');
   const [pno, setPno] = useState('');
@@ -74,11 +76,6 @@ function IntakeForm({ admin, onDone }: { admin: boolean; onDone?: () => void }) 
     setCost(price); setLp(Number(h.list || price));
   };
 
-  const ownerHits = useMemo(() => {
-    const k = ownerQ.trim().toLowerCase();
-    if (!k) return [];
-    return users.filter(u => u.name.toLowerCase().includes(k) || u.username.toLowerCase().includes(k)).slice(0, 8);
-  }, [ownerQ, users]);
   const ownerName = users.find(u => u.username === owner)?.name || owner;
 
   const units = packs * split;
@@ -130,22 +127,7 @@ function IntakeForm({ admin, onDone }: { admin: boolean; onDone?: () => void }) 
         <label>코스트코 상품번호<input className={inp} value={pno} onChange={e => setPno(e.target.value)} /></label>
       </div>
 
-      {admin && (
-        <div className="relative">
-          <label>보유자 (구매자)
-            <input className={inp} value={owner ? `${ownerName} (${owner})` : ownerQ}
-              onChange={e => { setOwner(''); setOwnerQ(e.target.value); }} placeholder="이름 입력 — 예: 김미진" />
-          </label>
-          {!owner && ownerHits.length > 0 && (
-            <div className="absolute z-10 bg-white border rounded shadow w-full mt-1">
-              {ownerHits.map(u => (
-                <button key={u.username} onClick={() => { setOwner(u.username); setOwnerQ(''); }}
-                  className="block w-full text-left px-2 py-1.5 hover:bg-gray-100">{u.name} <span className="text-gray-400">({u.username})</span></button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {admin && <OwnerPicker users={users} value={owner} onChange={setOwner} />}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <label title="상품을 고르면 최근 결제가(없으면 매장가)가 들어갑니다. 실제 결제가로 고치세요.">구입가(1팩)

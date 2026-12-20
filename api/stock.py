@@ -144,3 +144,26 @@ class Paid(BaseModel):
 @router.post("/lots/{lot_id}/paid")
 def lot_paid(lot_id: int, body: Paid, _: dict = Depends(require_admin)):
     return {"ok": so.set_paid(lot_id, body.paid)}
+
+
+# ── 🛠 수동 입출고 (관리자) ──
+@router.get("/owner-items")
+def owner_items(owner: str, _: dict = Depends(require_admin)):
+    return {"rows": so.owner_items(owner)}
+
+
+class AdjIn(BaseModel):
+    owner: str
+    pno: str
+    qty: int
+    reason: str
+    name: str = ""
+    cost: int = 0
+    split: int = 1
+    kind: str = "fix"
+
+
+@router.post("/adjust")
+def adjust(body: AdjIn, user: dict = Depends(require_admin)):
+    return _op(so.adjust, owner=body.owner, pno=body.pno, qty=body.qty, reason=body.reason,
+               by=user["username"], name=body.name, cost=body.cost, split=body.split, kind=body.kind)

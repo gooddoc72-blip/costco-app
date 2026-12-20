@@ -63,7 +63,7 @@ export default function StockPage() {
         {me && (
           <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit flex-wrap">
             {(me.is_admin
-              ? [['user', '👤 사용자별'], ['in', '➕ 입고·취소'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']]
+              ? [['user', '👤 사용자별'], ['in', '➕ 입고·고치기'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']]
               : [['user', '📦 내 재고'], ['in', '➕ 내 재고 입고']]
             ).map(([t, l]) => [t as Tab, l] as [Tab, string]).map(([t, l]) => (
               <button key={t} onClick={() => setTab(t)}

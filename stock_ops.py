@@ -131,3 +131,44 @@ def undo_lots(ids, *, only_user='') -> dict:
 
 def set_paid(lot_id, paid) -> bool:
     return bool(dbi.set_lot_paid(int(lot_id), 1 if paid else 0))
+
+
+# ── 🛠 수동 입출고 (receipt_settle_page._render_manual_stock 규칙) ──
+ADJ_KINDS = ('fix', 'self', 'bill')   # fix=수량 정정(나갈 때 청구) · self=본인 구매 · bill=대신 구매·지금 청구
+
+
+def owner_items(owner) -> list:
+    """보유자가 가진 상품(남은 것만) — 수동 입출고에서 고르는 목록."""
+    return [{'product_no': str(r.get('product_no') or ''), 'product_name': str(r.get('product_name') or ''),
+             'qty_left': int(r.get('qty_left') or 0), 'unit_cost': int(r.get('unit_cost') or 0)}
+            for r in dbi.get_stock_summary(owner=str(owner or '')) or []]
+
+
+def adjust(*, owner, pno, qty, reason, by='', name='', cost=0, split=1, kind='fix') -> dict:
+    """실물과 장부가 다를 때 ± 조정. +는 새 입고(lot), −는 오래된 입고부터 뺀다(ADJ- 이동 기록).
+
+    기존 상품을 고르면 cost는 1개 원가·split=1(이미 소분 단위로 들어가 있다),
+    새 상품이면 cost는 1팩 가격·split=소분수.
+    """
+    qty = int(qty or 0)
+    if kind not in ADJ_KINDS:
+        raise OpError('입고 종류가 올바르지 않습니다')
+    if not str(reason or '').strip():
+        raise OpError('조정 사유를 입력하세요.')
+    r = dbi.adjust_stock(str(owner or '').strip(), str(pno or '').strip(), qty, str(reason).strip(),
+                         by=by, product_name=str(name or ''), unit_cost=int(cost or 0),
+                         split_qty=max(1, int(split or 1)),
+                         paid=1 if (qty > 0 and kind != 'fix') else 0)
+    if not r.get('ok'):
+        raise OpError(r.get('msg') or '조정 실패')
+    out = {'msg': r.get('msg', ''), 'billed': 0, 'bill_error': ''}
+    if qty > 0 and kind == 'bill' and r.get('lot_id'):
+        try:
+            import settle_core as sc
+            out['billed'] = int(sc.bill_stock_intake(datetime.now().strftime('%Y-%m-%d'), owner, [{
+                'lot_id': r['lot_id'], 'costco_no': str(pno).strip(), 'name': str(name or ''),
+                'units': qty, 'split_qty': max(1, int(split or 1)), 'pack_price': int(cost or 0)}],
+                created_by=by) or 0)
+        except Exception as e:
+            out['bill_error'] = str(e)
+    return out

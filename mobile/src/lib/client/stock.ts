@@ -63,6 +63,11 @@ export interface StLotRow {
   qty_in: number; qty_left: number; split_qty: number; packs: number; pack_cost: number;
   used: number; paid: number; source: string; can_delete: boolean;
 }
+export interface StOwnerItem { product_no: string; product_name: string; qty_left: number; unit_cost: number }
+export interface StAdjIn {
+  owner: string; pno: string; qty: number; reason: string; name?: string; cost?: number; split?: number;
+  kind: 'fix' | 'self' | 'bill';
+}
 export interface StUndo { deleted: number; skipped: { id: number; reason: string }[]; unbilled: number; kept_paid: number[] }
 
 const B = '/api/stock';
@@ -83,4 +88,7 @@ export const stock = {
   lots: (owner = '', date = '') => call<{ rows: StLotRow[]; dates: string[] }>('GET', `${B}/lots?owner=${encodeURIComponent(owner)}&date=${encodeURIComponent(date)}`),
   lotDelete: (ids: number[]) => call<StUndo>('POST', `${B}/lots/delete`, { ids }),
   lotPaid: (id: number, paid: boolean) => call<{ ok: boolean }>('POST', `${B}/lots/${id}/paid`, { paid }),
+  // 🛠 수동 입출고(관리자) — +는 새 입고, −는 오래된 입고부터 뺀다. 사유 필수.
+  ownerItems: (owner: string) => call<{ rows: StOwnerItem[] }>('GET', `${B}/owner-items?owner=${encodeURIComponent(owner)}`),
+  adjust: (b: StAdjIn) => call<{ msg: string; billed: number; bill_error: string }>('POST', `${B}/adjust`, b),
 };
