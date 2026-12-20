@@ -63,7 +63,9 @@ export interface StLotRow {
   qty_in: number; qty_left: number; split_qty: number; packs: number; pack_cost: number;
   used: number; paid: number; source: string; can_delete: boolean;
 }
-export interface StOwnerItem { product_no: string; product_name: string; qty_left: number; unit_cost: number }
+export interface StOwnerItem { product_no: string; product_name: string; qty_left: number; unit_cost: number; list_price?: number; xfer_unit?: number }
+export interface StXferIn { owner: string; pno: string; to: string; qty: number; unit: number; order_ref?: string; deduct: boolean }
+export interface StXfer { key: string; amount: number; credited: number; deducted: number; deduct_error: string }
 export interface StAdjIn {
   owner: string; pno: string; qty: number; reason: string; name?: string; cost?: number; split?: number;
   kind: 'fix' | 'self' | 'bill';
@@ -95,4 +97,5 @@ export const stock = {
   adjust: (b: StAdjIn) => call<{ msg: string; billed: number; bill_error: string }>('POST', `${B}/adjust`, b),
   borrow: (owner: string) => call<{ rows: StBorrow[]; targets: StOwnerItem[] }>('GET', `${B}/borrow?owner=${encodeURIComponent(owner)}`),
   borrowMerge: (owner: string, items: { id: number; pno: string }[]) => call<StMerge>('POST', `${B}/borrow/merge`, { owner, items }),
+  transfer: (b: StXferIn) => call<StXfer>('POST', `${B}/transfer`, b),
 };

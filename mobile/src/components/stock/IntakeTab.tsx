@@ -12,6 +12,7 @@ import { num } from '@/lib/fmt';
 import OwnerPicker from './OwnerPicker';
 import AdjustPanel from './AdjustPanel';
 import BorrowPanel from './BorrowPanel';
+import TransferPanel from './TransferPanel';
 
 const today = () => {
   const d = new Date(); const z = (n: number) => String(n).padStart(2, '0');
@@ -37,6 +38,7 @@ export default function IntakeTab({ admin, onDone }: { admin: boolean; onDone?: 
       <IntakeForm admin={admin} onDone={onDone} />
       {admin && <AdjustPanel />}
       {admin && <BorrowPanel />}
+      {admin && <TransferPanel />}
       <UndoPanel admin={admin} />
     </div>
   );

@@ -188,3 +188,26 @@ class BorrowIn(BaseModel):
 @router.post("/borrow/merge")
 def borrow_merge(body: BorrowIn, user: dict = Depends(require_admin)):
     return _op(so.borrow_merge, owner=body.owner, items=[i.dict() for i in body.items], by=user["username"])
+
+
+# ── 🔁 재고 넘기기 (관리자) ──
+class XferIn(BaseModel):
+    owner: str
+    pno: str
+    to: str
+    qty: int
+    unit: int
+    order_ref: str = ""
+    deduct: bool = True
+
+
+@router.post("/transfer")
+def transfer(body: XferIn, user: dict = Depends(require_admin)):
+    try:
+        from db import get_all_users
+        nm = {u["username"]: str(u.get("display_name") or "").strip() for u in get_all_users()}
+    except Exception:
+        nm = {}
+    label = lambda u: f"{nm[u]} ({u})" if nm.get(u) and nm[u] != u else u
+    return _op(so.transfer, owner=body.owner, pno=body.pno, to=body.to, qty=body.qty, unit=body.unit,
+               order_ref=body.order_ref, deduct=body.deduct, by=user["username"], label=label)

@@ -140,7 +140,9 @@ ADJ_KINDS = ('fix', 'self', 'bill')   # fix=수량 정정(나갈 때 청구) · 
 def owner_items(owner) -> list:
     """보유자가 가진 상품(남은 것만) — 수동 입출고에서 고르는 목록."""
     return [{'product_no': str(r.get('product_no') or ''), 'product_name': str(r.get('product_name') or ''),
-             'qty_left': int(r.get('qty_left') or 0), 'unit_cost': int(r.get('unit_cost') or 0)}
+             'qty_left': int(r.get('qty_left') or 0), 'unit_cost': int(r.get('unit_cost') or 0),
+             'list_price': int(r.get('list_price') or 0),
+             'xfer_unit': int(r.get('unit_cost') or 0) + int(dbi.cross_surcharge_for(r.get('unit_cost'), r.get('list_price')) or 0)}
             for r in dbi.get_stock_summary(owner=str(owner or '')) or []]
 
 
@@ -221,4 +223,54 @@ def borrow_merge(*, owner, items, by='') -> dict:
             out[k] += int(r.get(k) or 0)
         out['short'] += list(r.get('short') or [])
         out['skipped'] += list(r.get('skipped') or [])
+    return out
+
+
+# ── 🔁 재고 넘기기 (inventory_page._stock_transfer 규칙) ──
+def transfer(*, owner, pno, to, qty, unit, order_ref='', deduct=True, by='', label=None) -> dict:
+    """보유자 재고를 다른 판매자가 가져가 보냈을 때 — 보유자 재고를 빼고, 보유자 예치금에
+    '재고 판매 적립', deduct면 가져간 판매자 예치금에서 뺀다. 금액 = 1개 금액 × 수량
+    (기본값은 할인가로 산 재고면 할인가+1,000원, 정상가면 산 값 — xfer_unit)."""
+    import db_deposit as dep
+    owner, pno, to = str(owner or '').strip(), str(pno or '').strip(), str(to or '').strip()
+    qty, unit = int(qty or 0), int(unit or 0)
+    if not owner or not pno:
+        raise OpError('보유자와 상품을 고르세요')
+    if not to or to == owner:
+        raise OpError('가져간 판매자를 고르세요 (보유자 본인은 안 됩니다)')
+    if qty <= 0 or unit <= 0:
+        raise OpError('수량과 1개 금액을 확인하세요')
+    item = next((it for it in owner_items(owner) if it['product_no'] == pno), None)
+    if not item:
+        raise OpError('그 보유자에게 이 상품 재고가 없습니다')
+    if qty > item['qty_left']:
+        raise OpError(f"남은 재고 {item['qty_left']}개보다 많이 넘길 수 없습니다")
+    who = label or (lambda u: u)
+    now = datetime.now()
+    key = f"XFER-{now.strftime('%Y%m%d%H%M%S')}"
+    r = dbi.consume_for_sale(to, pno, qty, key, dispatched_at=now.strftime('%Y-%m-%d'),
+                             platform='transfer', owner=owner)
+    if not r.get('consumed'):
+        raise OpError('재고를 빼지 못했습니다 — 남은 수량을 확인하세요.')
+    try:
+        c = dbi._conn()
+        c.execute("UPDATE inventory_moves SET settle_status='SETTLED', settled_at=? WHERE order_no=?",
+                  (now.strftime('%Y-%m-%d %H:%M:%S'), key))
+        c.commit()
+        c.close()
+    except Exception:
+        pass
+    amt = unit * qty
+    pname = item['product_name'][:30]
+    ref = str(order_ref or '').strip()
+    dep.stock_credit(owner, amt, key, f"재고 넘기기 · {pname} {qty}개 → {who(to)}"
+                     + (f" · 주문 {ref}" if ref else ""), by=by)
+    out = {'key': key, 'amount': amt, 'credited': amt, 'deducted': 0, 'deduct_error': ''}
+    if deduct:
+        d = dep.adjust(to, -amt, f"재고 넘겨받음 · {pname} {qty}개 ← {who(owner)}"
+                       + (f" · 주문 {ref}" if ref else "") + f" [{key}]", by=by)
+        if d.get('ok'):
+            out['deducted'] = amt
+        else:
+            out['deduct_error'] = str(d.get('msg') or '판매자 예치금 차감 실패')
     return out
