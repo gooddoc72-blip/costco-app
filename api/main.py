@@ -400,3 +400,8 @@ app.include_router(_dsearch_router)
 # ── 고객 안내 문자 대상 조회·상태 확인(PC 문자 발송기) ──
 from api.customer_notice import router as _notice_router  # noqa: E402
 app.include_router(_notice_router)
+
+
+# ── 장부지기(PC 장부 앱) 연동: 장부용 숫자를 가져가기만 한다 ──
+from api.jangbuji import router as _jangbuji_router  # noqa: E402
+app.include_router(_jangbuji_router)
