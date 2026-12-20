@@ -153,11 +153,38 @@ def render(USERNAME, IS_ADMIN, settings):
                 t2.metric("매입세액 (공제)", f"{fmt(b['in_vat'])}원",
                           help="매입·수수료·택배비 ÷ 11, 포장비·구매대행비 × 10%")
                 t3.metric(_w, f"{fmt(abs(b['vat_pay']))}원")
-                _ip = [f"{k} {fmt(v)}" for k, v in b['in_parts'].items() if v]
-                st.caption(f"매출세액 {fmt(b['out_vat'])} (판매금액"
-                           f"{'+고객배송비' if cship else ''} {fmt(sale + cship)} ÷ 11) − "
-                           f"매입세액 {fmt(b['in_vat'])} ({' + '.join(_ip) or '0'}) = "
-                           f"**{_w} {fmt(abs(b['vat_pay']))}원**")
+                _rows = [("판매가", sale, b['out_parts']['판매가'], "매출")]
+                if cship:
+                    _rows.append(("고객배송비", cship, b['out_parts']['고객배송비'], "매출"))
+                _base = {'매입금액': ("매입가", cost),
+                         '수수료': (f"{ch_label} 수수료", b['fee'] + b['ship_fee']),
+                         '택배비': ("택배비", ship),
+                         '포장비': ("포장비 (부가세 별도)", box),
+                         '구매대행비': ("구매대행비 (부가세 별도)", agency)}
+                for k, (lbl, amt) in _base.items():
+                    if amt:
+                        _rows.append((lbl, amt, -b['in_parts'][k], "매입 공제"))
+                _rows.append((f"= {_w}", None, b['vat_pay'], ""))
+                _html = ["<table style='border-collapse:collapse;font-size:0.95em'>",
+                         "<tr style='border-bottom:1px solid #ccc'><th style='text-align:left;"
+                         "padding:4px 16px 4px 0'>구분</th><th style='text-align:right;"
+                         "padding:4px 16px'>금액</th><th style='text-align:right;"
+                         "padding:4px 16px'>부가세</th><th style='text-align:left;"
+                         "padding:4px 0;color:#888'></th></tr>"]
+                for lbl, amt, v, tag in _rows:
+                    _last = lbl.startswith("=")
+                    _st = "font-weight:800;border-top:1px solid #ccc" if _last else ""
+                    _sign = ("+" if v > 0 else "−" if v < 0 else "") if not _last else ""
+                    _html.append(
+                        f"<tr style='{_st}'><td style='padding:3px 16px 3px 0'>{lbl}</td>"
+                        f"<td style='text-align:right;padding:3px 16px'>"
+                        f"{fmt(amt) + '원' if amt is not None else ''}</td>"
+                        f"<td style='text-align:right;padding:3px 16px'>"
+                        f"{_sign}{fmt(abs(v))}원</td>"
+                        f"<td style='color:#888;padding:3px 0'>{tag}</td></tr>")
+                _html.append("</table>")
+                st.markdown("".join(_html), unsafe_allow_html=True)
+                st.caption("부가세 포함 금액은 ÷ 11, 부가세 별도 금액(포장비·구매대행비)은 × 10%.")
 
         if not cost:
             st.caption("⚠️ 매입금액이 0입니다 — 넣어야 실제 마진이 나옵니다.")

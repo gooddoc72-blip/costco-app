@@ -145,9 +145,10 @@ def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agen
               - agency - agency_vat - cost)
 
     out_vat = in_vat = vat_pay = 0
-    in_parts = {}
+    in_parts, out_parts = {}, {}
     if vat and not tax_free:
-        out_vat = int(round((sale + cship) / 11))
+        out_parts = {'판매가': int(round(sale / 11)), '고객배송비': int(round(cship / 11))}
+        out_vat = sum(out_parts.values())
         in_parts = {'매입금액': int(round(cost / 11)),
                     '수수료': int(round((fee + ship_fee) / 11)),
                     '택배비': int(round(ship / 11)),
@@ -162,5 +163,5 @@ def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agen
             'margin': margin, 'margin_rate': (margin / sale * 100) if sale else 0.0,
             'vat': bool(vat), 'tax_free': bool(tax_free),
             'out_vat': out_vat, 'in_vat': in_vat, 'vat_pay': vat_pay,
-            'in_parts': in_parts,
+            'in_parts': in_parts, 'out_parts': out_parts,
             'net': net, 'net_rate': (net / sale * 100) if sale else 0.0}
