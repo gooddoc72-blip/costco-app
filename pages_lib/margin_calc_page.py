@@ -23,7 +23,7 @@ def _i(v):
 
 def render(USERNAME, IS_ADMIN, settings):
     st.header("🧮 마진계산기")
-    st.caption("원가(매입금액·택배비·포장비)를 넣고, **판매금액·고객배송비**를 바꿔 가며 "
+    st.caption("원가(매입금액·택배비)를 넣고, **판매금액·고객배송비**를 바꿔 가며 "
                "마진금액과 마진율을 맞추세요. 어떤 칸을 고쳐도 판매금액은 바뀌지 않습니다.")
 
     ch_label = st.radio("판매 채널", ["네이버", "쿠팡"], horizontal=True, key="mcp_channel")
@@ -38,14 +38,16 @@ def render(USERNAME, IS_ADMIN, settings):
         ship = c2.number_input("택배비 (부가세 포함)", min_value=0, step=100,
                                value=_i(settings.get('shipping_cost')), key="mcp_ship",
                                help="택배사에 내는 원가입니다. 기본값은 관리자가 정한 내 택배비입니다.")
-        c3, c4 = st.columns(2)
-        box = c3.number_input("포장비 (부가세 별도)", min_value=0, step=50,
-                              value=_i(settings.get('box_cost')), key="mcp_box",
-                              help="부가세 별도 금액입니다 — 실제로는 10%를 더 냅니다. "
-                                   "기본값은 관리자가 정한 내 박스비입니다.")
-        agency = c4.number_input("구매대행비 (부가세 별도)", min_value=0, step=100, value=0,
-                                 key="mcp_agency",
-                                 help="1개당 구매대행비입니다. 부가세 별도 — 실제로는 10%를 더 냅니다.")
+        box = agency = 0
+        if IS_ADMIN:
+            c3, c4 = st.columns(2)
+            box = c3.number_input("포장비 (부가세 별도)", min_value=0, step=50,
+                                value=_i(settings.get('box_cost')), key="mcp_box",
+                                help="부가세 별도 금액입니다 — 실제로는 10%를 더 냅니다. "
+                                     "기본값은 관리자가 정한 내 박스비입니다.")
+            agency = c4.number_input("구매대행비 (부가세 별도)", min_value=0, step=100, value=0,
+                                   key="mcp_agency",
+                                   help="1개당 구매대행비입니다. 부가세 별도 — 실제로는 10%를 더 냅니다.")
 
         st.markdown("**② 판매 — 들어오는 돈**")
         d1, d2 = st.columns(2)
@@ -132,7 +134,8 @@ def render(USERNAME, IS_ADMIN, settings):
         if cship:
             _parts.append(f"− 배송비수수료 {fmt(b['ship_fee'])}")
         _parts.append(f"− 택배비 {fmt(ship)}")
-        _parts.append(f"− 포장비 {fmt(box)}+부가세 {fmt(b['box_vat'])}")
+        if box:
+            _parts.append(f"− 포장비 {fmt(box)}+부가세 {fmt(b['box_vat'])}")
         if agency:
             _parts.append(f"− 구매대행비 {fmt(agency)}+부가세 {fmt(b['agency_vat'])}")
         _parts.append(f"− 매입금액 {fmt(cost)}")
@@ -146,7 +149,8 @@ def render(USERNAME, IS_ADMIN, settings):
                 st.caption(
                     f"부가세: 매출세액 {fmt(b['out_vat'])} (판매금액"
                     f"{'+고객배송비' if cship else ''} ÷ 11) − 매입세액 {fmt(b['in_vat'])} "
-                    f"(매입·수수료·택배비 ÷ 11 + 포장비·구매대행비 10%) = "
+                    f"(매입·수수료·택배비 ÷ 11"
+                    f"{' + 포장비·구매대행비 10%' if (box or agency) else ''}) = "
                     f"**{_w} {fmt(abs(b['vat_pay']))}원**")
 
         if not cost:
