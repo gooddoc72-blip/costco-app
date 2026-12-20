@@ -93,3 +93,68 @@ def margin_breakdown(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0,
     return {'sale': sale, 'customer_ship': cship, 'fee': fee, 'ship_fee': ship_fee,
             'ship': ship, 'box': box, 'cost': cost, 'margin': margin,
             'margin_rate': (margin / sale * 100) if sale else 0.0}
+
+
+# ── 쿠팡 수수료 ──
+# 쿠팡 판매수수료는 카테고리마다 다르고 '부가세 별도'로 표시된다(실제 차감 = 요율 × 1.1).
+# 아래는 기본값일 뿐 — 마진계산기에서 사람이 고칠 수 있다. 정확한 값은 쿠팡 윙 상품별 확인.
+COUPANG_FEE_PRESETS = {
+    '식품': 0.106,
+    '생활용품': 0.078,
+    '기타(일반)': 0.108,
+}
+# 쿠팡은 고객배송비에도 수수료를 뗀다 — 3.3%(부가세 포함).
+COUPANG_SHIP_FEE_RATE = 0.033
+
+
+def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agency_fee=0,
+                channel: str = 'naver', fee_rate: float | None = None,
+                ship_fee_rate: float | None = None,
+                vat: bool = False, tax_free: bool = False) -> dict:
+    """마진계산기 전용 — 채널(네이버/쿠팡)·부가세를 반영한 마진.
+
+    금액 기준(사람이 넣는 값):
+      매입금액·택배비          → 부가세 포함
+      네이버 판매수수료(5.5%)   → 부가세 포함 요율
+      쿠팡 판매수수료          → 부가세 별도 요율 (실제 차감 = 요율 × 1.1)
+      쿠팡 배송비 수수료        → 부가세 포함 요율
+      포장비·구매대행비         → 부가세 별도 (실제 지출 = 금액 × 1.1)
+
+    마진(부가세 전) = 판매가 + 고객배송비 − 수수료들 − 택배비 − 포장비×1.1
+                     − 구매대행비×1.1 − 매입가
+    vat=True(일반과세자)면:
+      낼 부가세 = (판매가 + 고객배송비)÷11
+                 − (매입가 + 수수료들 + 택배비)÷11 − (포장비 + 구매대행비)×0.1
+      음수면 환급. 면세 상품(tax_free)은 매출세액이 없고 관련 매입세액도 공제 못 해 0.
+    """
+    ch = 'coupang' if channel == 'coupang' else 'naver'
+    if fee_rate is None:
+        fee_rate = COUPANG_FEE_PRESETS['기타(일반)'] if ch == 'coupang' else NAVER_FEE_RATE
+    if ship_fee_rate is None:
+        ship_fee_rate = COUPANG_SHIP_FEE_RATE if ch == 'coupang' else NAVER_SHIP_FEE_RATE
+    sale = max(0, int(sale_price or 0))
+    cship = max(0, int(customer_ship or 0))
+    fee_base = int(round(sale * fee_rate))
+    fee_vat = int(round(fee_base * 0.1)) if ch == 'coupang' else 0
+    fee = fee_base + fee_vat
+    ship_fee = int(round(cship * ship_fee_rate))
+    ship, cost = int(ship_cost or 0), int(cost or 0)
+    box, agency = max(0, int(box_cost or 0)), max(0, int(agency_fee or 0))
+    box_vat, agency_vat = int(round(box * 0.1)), int(round(agency * 0.1))
+    margin = (sale + cship - fee - ship_fee - ship - box - box_vat
+              - agency - agency_vat - cost)
+
+    out_vat = in_vat = vat_pay = 0
+    if vat and not tax_free:
+        out_vat = int(round((sale + cship) / 11))
+        in_vat = (int(round((cost + fee + ship_fee + ship) / 11)) + box_vat + agency_vat)
+        vat_pay = out_vat - in_vat
+    net = margin - vat_pay
+    return {'channel': ch, 'sale': sale, 'customer_ship': cship,
+            'fee_base': fee_base, 'fee_vat': fee_vat, 'fee': fee, 'ship_fee': ship_fee,
+            'ship': ship, 'box': box, 'box_vat': box_vat,
+            'agency': agency, 'agency_vat': agency_vat, 'cost': cost,
+            'margin': margin, 'margin_rate': (margin / sale * 100) if sale else 0.0,
+            'vat': bool(vat), 'tax_free': bool(tax_free),
+            'out_vat': out_vat, 'in_vat': in_vat, 'vat_pay': vat_pay,
+            'net': net, 'net_rate': (net / sale * 100) if sale else 0.0}
