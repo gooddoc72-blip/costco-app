@@ -145,9 +145,14 @@ def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agen
               - agency - agency_vat - cost)
 
     out_vat = in_vat = vat_pay = 0
+    in_parts = {}
     if vat and not tax_free:
         out_vat = int(round((sale + cship) / 11))
-        in_vat = (int(round((cost + fee + ship_fee + ship) / 11)) + box_vat + agency_vat)
+        in_parts = {'매입금액': int(round(cost / 11)),
+                    '수수료': int(round((fee + ship_fee) / 11)),
+                    '택배비': int(round(ship / 11)),
+                    '포장비': box_vat, '구매대행비': agency_vat}
+        in_vat = sum(in_parts.values())
         vat_pay = out_vat - in_vat
     net = margin - vat_pay
     return {'channel': ch, 'sale': sale, 'customer_ship': cship,
@@ -157,4 +162,5 @@ def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agen
             'margin': margin, 'margin_rate': (margin / sale * 100) if sale else 0.0,
             'vat': bool(vat), 'tax_free': bool(tax_free),
             'out_vat': out_vat, 'in_vat': in_vat, 'vat_pay': vat_pay,
+            'in_parts': in_parts,
             'net': net, 'net_rate': (net / sale * 100) if sale else 0.0}

@@ -142,16 +142,22 @@ def render(USERNAME, IS_ADMIN, settings):
         st.caption(" ".join(_parts) + f" = **{fmt(b['margin'])}원**")
 
         if vat:
+            st.markdown("**🧾 부가세**")
             if tax_free:
-                st.caption("부가세: 면세 상품 — 낼 부가세 0원 (매입 부가세도 공제 안 됨).")
+                st.info("면세 상품 — 낼 부가세 0원 (매출 부가세 없음, 매입 부가세도 공제 안 됨).")
             else:
                 _w = "낼 부가세" if b['vat_pay'] >= 0 else "돌려받을 부가세"
-                st.caption(
-                    f"부가세: 매출세액 {fmt(b['out_vat'])} (판매금액"
-                    f"{'+고객배송비' if cship else ''} ÷ 11) − 매입세액 {fmt(b['in_vat'])} "
-                    f"(매입·수수료·택배비 ÷ 11"
-                    f"{' + 포장비·구매대행비 10%' if (box or agency) else ''}) = "
-                    f"**{_w} {fmt(abs(b['vat_pay']))}원**")
+                t1, t2, t3 = st.columns(3)
+                t1.metric("매출세액", f"{fmt(b['out_vat'])}원",
+                          help="(판매금액 + 고객배송비) ÷ 11")
+                t2.metric("매입세액 (공제)", f"{fmt(b['in_vat'])}원",
+                          help="매입·수수료·택배비 ÷ 11, 포장비·구매대행비 × 10%")
+                t3.metric(_w, f"{fmt(abs(b['vat_pay']))}원")
+                _ip = [f"{k} {fmt(v)}" for k, v in b['in_parts'].items() if v]
+                st.caption(f"매출세액 {fmt(b['out_vat'])} (판매금액"
+                           f"{'+고객배송비' if cship else ''} {fmt(sale + cship)} ÷ 11) − "
+                           f"매입세액 {fmt(b['in_vat'])} ({' + '.join(_ip) or '0'}) = "
+                           f"**{_w} {fmt(abs(b['vat_pay']))}원**")
 
         if not cost:
             st.caption("⚠️ 매입금액이 0입니다 — 넣어야 실제 마진이 나옵니다.")
