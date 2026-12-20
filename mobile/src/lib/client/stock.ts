@@ -68,6 +68,8 @@ export interface StAdjIn {
   owner: string; pno: string; qty: number; reason: string; name?: string; cost?: number; split?: number;
   kind: 'fix' | 'self' | 'bill';
 }
+export interface StBorrow { id: number; date: string; product_no: string; product_name: string; sellers: string[]; orders: string[]; qty: number; suggest: string }
+export interface StMerge { merged: number; units: number; short: string[]; skipped: string[] }
 export interface StUndo { deleted: number; skipped: { id: number; reason: string }[]; unbilled: number; kept_paid: number[] }
 
 const B = '/api/stock';
@@ -91,4 +93,6 @@ export const stock = {
   // 🛠 수동 입출고(관리자) — +는 새 입고, −는 오래된 입고부터 뺀다. 사유 필수.
   ownerItems: (owner: string) => call<{ rows: StOwnerItem[] }>('GET', `${B}/owner-items?owner=${encodeURIComponent(owner)}`),
   adjust: (b: StAdjIn) => call<{ msg: string; billed: number; bill_error: string }>('POST', `${B}/adjust`, b),
+  borrow: (owner: string) => call<{ rows: StBorrow[]; targets: StOwnerItem[] }>('GET', `${B}/borrow?owner=${encodeURIComponent(owner)}`),
+  borrowMerge: (owner: string, items: { id: number; pno: string }[]) => call<StMerge>('POST', `${B}/borrow/merge`, { owner, items }),
 };

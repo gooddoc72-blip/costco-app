@@ -172,3 +172,53 @@ def adjust(*, owner, pno, qty, reason, by='', name='', cost=0, split=1, kind='fi
         except Exception as e:
             out['bill_error'] = str(e)
     return out
+
+# ── 🔁 빌려 출고 옮기기 (inventory_page._borrow_merge 규칙) ──
+def borrow_list(owner) -> dict:
+    """보유자의 '빌려 출고'로 따로 등록돼 뺀 1회용 재고 + 옮길 실제 재고 후보(이름이 맞는 것 추천)."""
+    owner = str(owner or '').strip()
+    real = [it for it in owner_items(owner) if not it['product_no'].startswith('BORROW-')]
+    try:
+        import receipt_settle as _rs
+        cands = [{'_pn': it['product_no'], 'name': it['product_name']} for it in real]
+    except Exception:
+        _rs, cands = None, []
+    rows = []
+    for b in dbi.get_borrow_lots(owner):
+        sug = ''
+        if _rs and cands:
+            try:
+                bm, _ = _rs.best_name_match(str(b.get('product_name') or ''), cands)
+                sug = str(bm['_pn']) if bm else ''
+            except Exception:
+                sug = ''
+        if sug == str(b.get('product_no') or ''):
+            sug = ''
+        mv = b.get('moves') or []
+        rows.append({'id': int(b['id']), 'date': str(b.get('received_at') or '')[:10],
+                     'product_no': str(b.get('product_no') or ''),
+                     'product_name': str(b.get('product_name') or ''),
+                     'sellers': sorted({str(m.get('seller') or '') for m in mv}),
+                     'orders': [str(m.get('order_no') or '') for m in mv],
+                     'qty': sum(int(m.get('qty') or 0) for m in mv), 'suggest': sug})
+    return {'rows': rows, 'targets': real}
+
+
+def borrow_merge(*, owner, items, by='') -> dict:
+    """items=[{id, pno}] — 고른 실제 재고(pno)별로 묶어 merge_borrow_lots를 부른다."""
+    groups = {}
+    for it in items or []:
+        pno = str(it.get('pno') or '').strip()
+        if not pno or pno.startswith('BORROW-'):
+            raise OpError('옮길 실제 재고를 고르세요')
+        groups.setdefault(pno, []).append(int(it['id']))
+    if not groups:
+        raise OpError('옮길 기록을 고르세요')
+    out = {'merged': 0, 'units': 0, 'short': [], 'skipped': []}
+    for pno, ids in groups.items():
+        r = dbi.merge_borrow_lots(str(owner or '').strip(), pno, ids, by=by)
+        for k in ('merged', 'units'):
+            out[k] += int(r.get(k) or 0)
+        out['short'] += list(r.get('short') or [])
+        out['skipped'] += list(r.get('skipped') or [])
+    return out

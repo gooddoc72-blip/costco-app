@@ -167,3 +167,24 @@ class AdjIn(BaseModel):
 def adjust(body: AdjIn, user: dict = Depends(require_admin)):
     return _op(so.adjust, owner=body.owner, pno=body.pno, qty=body.qty, reason=body.reason,
                by=user["username"], name=body.name, cost=body.cost, split=body.split, kind=body.kind)
+
+
+# ── 🔁 빌려 출고 옮기기 (관리자) ──
+@router.get("/borrow")
+def borrow_list(owner: str, _: dict = Depends(require_admin)):
+    return so.borrow_list(owner)
+
+
+class BorrowItem(BaseModel):
+    id: int
+    pno: str
+
+
+class BorrowIn(BaseModel):
+    owner: str
+    items: list[BorrowItem]
+
+
+@router.post("/borrow/merge")
+def borrow_merge(body: BorrowIn, user: dict = Depends(require_admin)):
+    return _op(so.borrow_merge, owner=body.owner, items=[i.dict() for i in body.items], by=user["username"])

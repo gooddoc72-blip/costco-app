@@ -11,6 +11,7 @@ import { stock, StProduct, StLotRow } from '@/lib/client/stock';
 import { num } from '@/lib/fmt';
 import OwnerPicker from './OwnerPicker';
 import AdjustPanel from './AdjustPanel';
+import BorrowPanel from './BorrowPanel';
 
 const today = () => {
   const d = new Date(); const z = (n: number) => String(n).padStart(2, '0');
@@ -35,6 +36,7 @@ export default function IntakeTab({ admin, onDone }: { admin: boolean; onDone?: 
     <div className="space-y-4">
       <IntakeForm admin={admin} onDone={onDone} />
       {admin && <AdjustPanel />}
+      {admin && <BorrowPanel />}
       <UndoPanel admin={admin} />
     </div>
   );
