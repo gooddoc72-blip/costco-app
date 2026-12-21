@@ -302,3 +302,169 @@ def ledger_settle(owner, seller, pno) -> int:
     if not str(owner or '').strip() or not str(seller or '').strip():
         raise OpError('보유자와 판매자가 필요합니다')
     return dbi.mark_cross_settled(str(owner).strip(), str(seller).strip(), str(pno or '').strip() or None)
+
+
+# ── 📢 공지 · 🏷 할인제품(대량구매) · ✅ 요청 승인·입고 ─────────────────
+# Streamlit inventory_page._admin_notices / _admin_deals / _admin_requests /
+# _user_notices / _user_requests 와 같은 규칙.
+def notice_list() -> list:
+    import db_notices as dn
+    today = datetime.now().strftime("%Y-%m-%d")
+    out = []
+    for n in dn.get_notices(active_only=False, limit=50):
+        exp = bool(n.get('ends_at')) and n['ends_at'] < today
+        n['state'] = 'live' if (n.get('active') and not exp) else ('expired' if exp else 'hidden')
+        out.append(n)
+    return out
+
+
+def notice_add(*, title, body='', level='info', pinned=False, ends_at='', by='') -> int:
+    import db_notices as dn
+    if not str(title or '').strip():
+        raise OpError('제목을 입력하세요')
+    if level not in dn.LEVELS:
+        level = 'info'
+    if ends_at:
+        try:
+            datetime.strptime(str(ends_at), "%Y-%m-%d")
+        except ValueError:
+            raise OpError('표시 종료일 형식이 잘못됐습니다')
+    return dn.create_notice(str(title), str(body or ''), level=level, pinned=bool(pinned),
+                            ends_at=str(ends_at or ''), created_by=by)
+
+
+def notice_active(nid, active) -> bool:
+    import db_notices as dn
+    return dn.set_notice_active(int(nid), bool(active))
+
+
+def notice_delete(nid) -> bool:
+    import db_notices as dn
+    return dn.delete_notice(int(nid))
+
+
+def deal_products(username, kw) -> list:
+    """할인제품 등록용 제품 검색 — 공유 제품DB + 내 판매가 (inventory_page._search_products)."""
+    from db import get_shared_products, get_all_products
+    kw = str(kw or '').strip().lower()
+    if not kw:
+        return []
+    try:
+        shared = get_shared_products() or []
+    except Exception:
+        shared = []
+    try:
+        mine = get_all_products(username) or []
+    except Exception:
+        mine = []
+    sale = {}
+    for p in mine:
+        pn = str(p.get('product_no') or '').strip()
+        if pn and int(p.get('sale_price') or 0) > 0:
+            sale.setdefault(pn, int(p['sale_price']))
+    out = []
+    for s in shared:
+        name = str(s.get('costco_name') or '')
+        pn = str(s.get('product_no') or '').strip()
+        if not pn or (kw not in name.lower() and kw not in pn.lower()):
+            continue
+        out.append({'product_no': pn, 'name': name, 'unit_price': int(s.get('unit_price') or 0),
+                    'split_qty': max(1, int(s.get('split_qty') or 1)), 'sale_price': sale.get(pn, 0)})
+        if len(out) >= 50:
+            break
+    return out
+
+
+def deal_list(*, status=None, username='') -> list:
+    """추천건 + 요청/승인 합계 + 잔여 + (username이면) 그 사람 요청."""
+    mine = {r['deal_id']: r for r in dbi.get_bulk_requests(username=username)} if username else {}
+    out = []
+    for d in dbi.get_bulk_deals(status=status, limit=50):
+        s = dbi.get_deal_request_summary(d['id'])
+        lim = int(d.get('total_limit') or 0)
+        d['req_total'] = int(s.get('req_total') or 0)
+        d['approved_total'] = int(s.get('approved_total') or 0)
+        d['left'] = max(0, lim - d['approved_total']) if lim else None
+        n, sp = int(d.get('normal_price') or 0), int(d.get('sale_price') or 0)
+        d['rate'] = round((1 - sp / n) * 100) if n > sp > 0 else 0
+        if username:
+            g = mine.get(d['id'])
+            d['mine'] = ({'status': g['status'], 'req_qty': int(g['req_qty'] or 0),
+                          'approved_qty': int(g['approved_qty'] or 0)} if g else None)
+        out.append(d)
+    return out
+
+
+def deal_add(*, name, pno, sale, normal=0, split=1, limit=0, deadline='', memo='', by='') -> int:
+    if not str(name or '').strip():
+        raise OpError('상품을 고르세요')
+    sale, normal = int(sale or 0), int(normal or 0)
+    if sale <= 0:
+        raise OpError('할인금액을 입력하세요')
+    if normal and sale >= normal:
+        raise OpError(f'할인금액({sale:,}원)이 기존 판매금액({normal:,}원)보다 싸야 합니다')
+    if deadline:
+        try:
+            datetime.strptime(str(deadline), "%Y-%m-%d")
+        except ValueError:
+            raise OpError('마감일 형식이 잘못됐습니다')
+    did = dbi.create_bulk_deal(str(name).strip(), sale, product_no=str(pno or '').strip(),
+                               normal_price=normal, split_qty=max(1, int(split or 1)),
+                               total_limit=max(0, int(limit or 0)), deadline=str(deadline or ''),
+                               memo=str(memo or ''), created_by=by)
+    if not did:
+        raise OpError('등록하지 못했습니다')
+    return did
+
+
+def deal_status(did, status) -> bool:
+    if status not in ('OPEN', 'CLOSED'):
+        raise OpError('상태가 잘못됐습니다')
+    return dbi.set_deal_status(int(did), status)
+
+
+def deal_delete(did) -> bool:
+    if not dbi.delete_bulk_deal(int(did)):
+        raise OpError('이미 입고된 재고가 있어 삭제할 수 없습니다')
+    return True
+
+
+def request_add(*, deal_id, username, qty) -> bool:
+    """사용자 요청. 진행 중(OPEN)인 추천건에만, 승인된 요청은 못 바꾼다."""
+    qty = int(qty or 0)
+    if qty <= 0:
+        raise OpError('수량을 입력하세요')
+    d = dbi.get_bulk_deal(int(deal_id))
+    if not d or d.get('status') != 'OPEN':
+        raise OpError('마감됐거나 없는 추천건입니다')
+    got = [r for r in dbi.get_bulk_requests(deal_id=int(deal_id), username=username)]
+    if got and got[0]['status'] == 'APPROVED':
+        raise OpError('이미 승인된 요청은 바꿀 수 없습니다. 관리자에게 문의하세요')
+    return dbi.request_bulk_purchase(int(deal_id), username, qty)
+
+
+def request_list(*, username='', status=None) -> list:
+    return dbi.get_bulk_requests(username=username or None, status=status)
+
+
+def request_decide(*, req_id, approve, qty=0, by='') -> bool:
+    if approve and int(qty or 0) <= 0:
+        raise OpError('승인 수량을 1 이상으로 넣으세요 (안 줄 거면 거절)')
+    return dbi.decide_bulk_request(int(req_id), bool(approve), int(qty or 0), decided_by=by)
+
+
+def receive_ready() -> list:
+    """입고할 추천건 — 승인된 요청이 있고 아직 입고 안 한 것."""
+    return [d for d in deal_list() if d['status'] in ('OPEN', 'CLOSED') and d['approved_total'] > 0]
+
+
+def deal_receive(did, date='') -> int:
+    if date:
+        try:
+            datetime.strptime(str(date), "%Y-%m-%d")
+        except ValueError:
+            raise OpError('입고일 형식이 잘못됐습니다')
+    n = dbi.receive_deal_lots(int(did), received_at=str(date or ''))
+    if not n:
+        raise OpError('이미 입고 처리된 추천건입니다')
+    return n

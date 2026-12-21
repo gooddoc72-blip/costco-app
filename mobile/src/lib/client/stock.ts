@@ -77,6 +77,24 @@ export interface StMerge { merged: number; units: number; short: string[]; skipp
 export interface StUndo { deleted: number; skipped: { id: number; reason: string }[]; unbilled: number; kept_paid: number[] }
 
 const B = '/api/stock';
+// 📢 공지 · 🏷 할인제품(대량구매) · ✅ 요청 승인·입고
+export interface StNotice {
+  id: number; title: string; body: string; level: string; pinned: number; active: number;
+  ends_at: string; created_at: string; state: 'live' | 'expired' | 'hidden';
+}
+export interface StDealProduct { product_no: string; name: string; unit_price: number; split_qty: number; sale_price: number }
+export interface StDeal {
+  id: number; product_no: string; product_name: string; sale_price: number; normal_price: number;
+  split_qty: number; total_limit: number; deadline: string; memo: string; status: string; created_at: string;
+  req_total: number; approved_total: number; left: number | null; rate: number;
+  mine?: { status: string; req_qty: number; approved_qty: number } | null;
+}
+export interface StDealReq {
+  id: number; deal_id: number; username: string; req_qty: number; approved_qty: number; status: string;
+  memo: string; requested_at: string; product_name: string | null;
+}
+export interface StDealIn { name: string; pno: string; sale: number; normal: number; split: number; limit: number; deadline: string; memo: string }
+
 export const stock = {
   me: () => call<{ username: string; is_admin: boolean }>('GET', `${B}/me`),
   overview: () => call<StOverview>('GET', `${B}/overview`),
@@ -102,4 +120,16 @@ export const stock = {
   transfer: (b: StXferIn) => call<StXfer>('POST', `${B}/transfer`, b),
   ledger: () => call<{ rows: StLedgerRow[]; total: number; names: Record<string, string> }>('GET', `${B}/ledger`),
   ledgerSettle: (owner: string, seller: string, pno: string) => call<{ settled: number }>('POST', `${B}/ledger/settle`, { owner, seller, pno }),
+  notices: () => call<{ rows: StNotice[]; levels: Record<string, [string, string]> }>('GET', `${B}/notices`),
+  noticeAdd: (b: { title: string; body: string; level: string; pinned: boolean; ends_at: string }) => call<{ id: number }>('POST', `${B}/notices`, b),
+  noticeActive: (id: number, active: boolean) => call<{ ok: boolean }>('POST', `${B}/notices/${id}/active`, { active }),
+  noticeDelete: (id: number) => call<{ ok: boolean }>('POST', `${B}/notices/${id}/delete`),
+  dealProducts: (q: string) => call<{ rows: StDealProduct[] }>('GET', `${B}/deal-products?q=${encodeURIComponent(q)}`),
+  deals: () => call<{ rows: StDeal[]; pending?: StDealReq[]; ready?: StDeal[]; names?: Record<string, string>; mine?: StDealReq[] }>('GET', `${B}/deals`),
+  dealAdd: (b: StDealIn) => call<{ id: number }>('POST', `${B}/deals`, b),
+  dealStatus: (id: number, status: 'OPEN' | 'CLOSED') => call<{ ok: boolean }>('POST', `${B}/deals/${id}/status`, { status }),
+  dealDelete: (id: number) => call<{ ok: boolean }>('POST', `${B}/deals/${id}/delete`),
+  dealReceive: (id: number, date: string) => call<{ owners: number }>('POST', `${B}/deals/${id}/receive`, { date }),
+  dealRequest: (id: number, qty: number) => call<{ ok: boolean }>('POST', `${B}/deals/${id}/request`, { qty }),
+  requestDecide: (id: number, approve: boolean, qty: number) => call<{ ok: boolean }>('POST', `${B}/requests/${id}/decide`, { approve, qty }),
 };

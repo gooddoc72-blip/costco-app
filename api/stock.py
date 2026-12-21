@@ -233,3 +233,121 @@ class LedgerKey(BaseModel):
 @router.post("/ledger/settle")
 def ledger_settle(body: LedgerKey, _: dict = Depends(require_admin)):
     return {"settled": _op(so.ledger_settle, body.owner, body.seller, body.pno)}
+
+
+# ── 📢 공지 · 🏷 할인제품 · ✅ 요청 승인·입고 ──
+def _names() -> dict:
+    try:
+        from db import get_all_users
+        return {u["username"]: str(u.get("display_name") or "").strip() or u["username"] for u in get_all_users()}
+    except Exception:
+        return {}
+
+
+@router.get("/notices")
+def notices(_: dict = Depends(require_admin)):
+    import db_notices as dn
+    return {"rows": so.notice_list(), "levels": {k: list(v) for k, v in dn.LEVELS.items()}}
+
+
+class NoticeIn(BaseModel):
+    title: str
+    body: str = ""
+    level: str = "info"
+    pinned: bool = False
+    ends_at: str = ""
+
+
+@router.post("/notices")
+def notice_add(body: NoticeIn, user: dict = Depends(require_admin)):
+    return {"id": _op(so.notice_add, title=body.title, body=body.body, level=body.level,
+                      pinned=body.pinned, ends_at=body.ends_at, by=user["username"])}
+
+
+class ActiveIn(BaseModel):
+    active: bool
+
+
+@router.post("/notices/{nid}/active")
+def notice_active(nid: int, body: ActiveIn, _: dict = Depends(require_admin)):
+    return {"ok": so.notice_active(nid, body.active)}
+
+
+@router.post("/notices/{nid}/delete")
+def notice_delete(nid: int, _: dict = Depends(require_admin)):
+    return {"ok": so.notice_delete(nid)}
+
+
+@router.get("/deal-products")
+def deal_products(q: str = Query("", max_length=80), user: dict = Depends(require_admin)):
+    return {"rows": so.deal_products(user["username"], q)}
+
+
+@router.get("/deals")
+def deals(user: dict = Depends(require_login)):
+    """관리자: 전체 추천건 + 승인 대기 요청 + 입고할 건. 판매자: 진행 중 추천건 + 내 요청."""
+    if user.get("is_admin"):
+        return {"rows": so.deal_list(), "pending": so.request_list(status="PENDING"),
+                "ready": so.receive_ready(), "names": _names()}
+    return {"rows": so.deal_list(status="OPEN", username=user["username"]),
+            "mine": so.request_list(username=user["username"])}
+
+
+class DealIn(BaseModel):
+    name: str
+    pno: str = ""
+    sale: int
+    normal: int = 0
+    split: int = 1
+    limit: int = 0
+    deadline: str = ""
+    memo: str = ""
+
+
+@router.post("/deals")
+def deal_add(body: DealIn, user: dict = Depends(require_admin)):
+    return {"id": _op(so.deal_add, name=body.name, pno=body.pno, sale=body.sale, normal=body.normal,
+                      split=body.split, limit=body.limit, deadline=body.deadline, memo=body.memo,
+                      by=user["username"])}
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+@router.post("/deals/{did}/status")
+def deal_status(did: int, body: StatusIn, _: dict = Depends(require_admin)):
+    return {"ok": _op(so.deal_status, did, body.status)}
+
+
+@router.post("/deals/{did}/delete")
+def deal_delete(did: int, _: dict = Depends(require_admin)):
+    return {"ok": _op(so.deal_delete, did)}
+
+
+class DateIn(BaseModel):
+    date: str = ""
+
+
+@router.post("/deals/{did}/receive")
+def deal_receive(did: int, body: DateIn, _: dict = Depends(require_admin)):
+    return {"owners": _op(so.deal_receive, did, body.date)}
+
+
+class ReqIn(BaseModel):
+    qty: int
+
+
+@router.post("/deals/{did}/request")
+def deal_request(did: int, body: ReqIn, user: dict = Depends(require_login)):
+    return {"ok": _op(so.request_add, deal_id=did, username=user["username"], qty=body.qty)}
+
+
+class DecideIn(BaseModel):
+    approve: bool
+    qty: int = 0
+
+
+@router.post("/requests/{rid}/decide")
+def request_decide(rid: int, body: DecideIn, user: dict = Depends(require_admin)):
+    return {"ok": _op(so.request_decide, req_id=rid, approve=body.approve, qty=body.qty, by=user["username"])}
