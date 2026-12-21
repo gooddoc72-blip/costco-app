@@ -558,7 +558,17 @@ def _stock_store_return(rows):
     보유자가 관리자면 관리자 돈으로 산 것이라 적립하지 않고 재고만 뺀다.
     """
     import pandas as pd
-    if not st.toggle("↩️ 재고 매장 반품 → 예치금 적립", key="inv_sr_open",
+    import stock_ops as _so
+    try:
+        _reqs = _so.return_requests()
+    except Exception:
+        _reqs = []
+    _rq = {}
+    for q in _reqs:
+        _rq.setdefault((q['owner'], str(q['product_no'])), []).append(q)
+    if _reqs:
+        st.warning(f"📨 판매자 반품 요청 {len(_reqs)}건 — 아래 '재고 매장 반품'에 미리 체크돼 있습니다.")
+    if not st.toggle("↩️ 재고 매장 반품 → 예치금 적립", key="inv_sr_open", value=bool(_reqs),
                      help="안 팔린 재고를 매장에 돌려주고, 받은 환불을 보유자 예치금에 넣습니다."):
         return
     _msg = st.session_state.pop('_inv_sr_msg', None)
@@ -569,19 +579,33 @@ def _stock_store_return(rows):
     with st.container(border=True):
         st.caption("반품할 재고를 **선택**하고 반품 수량·환불액을 고치세요. 환불액을 0으로 두면 "
                    "**구입가 × 수량**으로 적립합니다. 관리자 재고는 적립 없이 재고만 뺍니다.")
+        def _rqty(r):
+            return sum(int(q['qty']) for q in _rq.get((r['owner'], str(r['product_no'])), []))
+        # 반품 요청 건을 맨 위로, 체크·수량을 채워서
+        rows = sorted(rows, key=lambda r: 0 if _rqty(r) else 1)
         _tbl = [{
-            "선택": False,
+            "선택": bool(_rqty(r)),
+            "요청": (f"📨 {_rqty(r)}개" if _rqty(r) else ""),
             "보유자": _nm.get(r['owner'], r['owner']),
             "상품번호": r['product_no'], "상품명": str(r['product_name'])[:30],
             "잔여": int(r['qty_left'] or 0),
             "구입가(개당)": int(r.get('unit_cost') or 0),
-            "반품수량": 1, "환불액": 0,
+            "반품수량": max(1, min(_rqty(r), int(r['qty_left'] or 0))) if _rqty(r) else 1, "환불액": 0,
             "_owner": r['owner'],
         } for r in rows]
+        if _reqs:
+            with st.expander(f"📨 반품 요청 {len(_reqs)}건 보기 · 거절"):
+                for q in _reqs:
+                    c1, c2 = st.columns([5, 1])
+                    c1.caption(f"{_nm.get(q['owner'], q['owner'])} · {q['product_name']} ({q['product_no']}) "
+                               f"{q['qty']}개 · {q['requested_at'][:16]}" + (f" · {q['memo']}" if q['memo'] else ""))
+                    if c2.button("거절", key=f"inv_sr_rej_{q['id']}"):
+                        _so.return_close([q['id']], 'REJECTED', by=st.session_state.get('user', {}).get('username', ''))
+                        st.rerun()
         _ed = st.data_editor(
             pd.DataFrame(_tbl), use_container_width=True, hide_index=True,
             key=f"inv_sr_ed_{st.session_state.get('inv_sr_v', 0)}",
-            disabled=["보유자", "상품번호", "상품명", "잔여", "구입가(개당)", "_owner"],
+            disabled=["요청", "보유자", "상품번호", "상품명", "잔여", "구입가(개당)", "_owner"],
             column_config={
                 "선택": st.column_config.CheckboxColumn("선택"),
                 "_owner": None,
@@ -623,6 +647,12 @@ def _stock_store_return(rows):
                     _bad.append(f"{p['보유자']} {p['상품명'][:12]}: {_r.get('msg')}")
                     continue
                 _ok += 1
+                # 판매자 반품 요청이 있던 상품이면 요청을 완료로 닫는다
+                try:
+                    _so.return_close([q['id'] for q in _rq.get((p['_owner'], str(p['상품번호'])), [])],
+                                     'DONE', by=_by)
+                except Exception:
+                    pass
                 # 적립은 보유자가 값을 낸 재고(결제됨)만, 그 구입가까지만 — 결제 안 된 재고는
                 #   관리자 돈으로 산 것이라 환불도 관리자 몫이다(10/27 검증: 미결제 재고 반품에
                 #   109,920원이 적립돼 있었음).
@@ -2063,6 +2093,109 @@ def _user_returns(USERNAME):
 
 
 # ── 반품 대상 ─────────────────────────────────────────────
+def _my_return_pick(owner, rows):
+    """판매자 반품 대상 — 체크해서 관리자에게 반품 요청하거나, 본인이 매장에 직접 반품(재고에서 빼기)."""
+    import pandas as pd
+    import stock_ops as _so
+    _msg = st.session_state.pop('_myret_msg', None)
+    if _msg:
+        (st.success if _msg[0] else st.error)(_msg[1])
+    _pend = {int(r['lot_id']): int(r['qty']) for r in _so.return_requests(owner=owner)}
+    _tbl = [{
+        "선택": False, "상품번호": r['product_no'], "상품명": r['product_name'],
+        "잔여(개)": int(r['qty_left'] or 0), "반품수량": int(r['qty_left'] or 0),
+        "입고일": r['received_at'], "경과": _age_badge(r['age_days']),
+        "묶인 금액": int(r['unit_cost']) * int(r['qty_left']),
+        "결제": "결제됨" if int(r.get('paid') or 0) else "미결제(관리자 돈)",
+        "요청": (f"📨 요청중 {_pend[int(r['id'])]}개" if int(r['id']) in _pend else ""),
+    } for r in rows]
+    _ed = st.data_editor(
+        pd.DataFrame(_tbl), use_container_width=True, hide_index=True,
+        key=f"myret_ed_{st.session_state.get('myret_v', 0)}",
+        disabled=[c for c in _tbl[0] if c not in ("선택", "반품수량")],
+        column_config={"선택": st.column_config.CheckboxColumn("선택"),
+                       "반품수량": st.column_config.NumberColumn("반품수량 ✏️", min_value=1, step=1, format='%d'),
+                       "묶인 금액": st.column_config.NumberColumn("묶인 금액", format='%d')})
+    _items = []
+    for i, x in enumerate(_ed.to_dict('records')):
+        if x.get('선택'):
+            _items.append({'lot_id': int(rows[i]['id']),
+                           'qty': max(1, min(int(x.get('반품수량') or 1), int(rows[i]['qty_left'] or 0)))})
+    st.caption("반품할 줄을 체크하세요. **📨 반품 요청** = 관리자가 매장에 반품하고 환불을 예치금에 넣어 줍니다. "
+               "**🙋 내가 직접 반품** = 내가 매장에서 반품하고 환불도 직접 받았으니 재고에서만 뺍니다"
+               "(값을 낸 재고만 가능).")
+    if not _items:
+        return
+    _memo = st.text_input("메모(선택)", key="myret_memo", placeholder="예: 유통기한 임박")
+    c1, c2 = st.columns(2)
+    _go = None
+    if c1.button(f"📨 {len(_items)}건 관리자에게 반품 요청", type="primary", use_container_width=True, key="myret_req"):
+        _go = 'req'
+    if c2.button(f"🙋 {len(_items)}건 내가 직접 반품(재고에서 빼기)", use_container_width=True, key="myret_self"):
+        _go = 'self'
+    if not _go:
+        return
+    try:
+        if _go == 'req':
+            n = _so.return_request(owner=owner, items=_items, memo=_memo)
+            _m = (True, f"📨 {n}건 반품 요청을 보냈습니다. 관리자가 처리하면 재고에서 빠집니다.")
+        else:
+            r = _so.return_self(owner=owner, items=_items, memo=_memo)
+            _m = (True, f"🙋 {r['lots']}건 {r['units']}개를 재고에서 뺐습니다(본인 직접 반품).")
+    except _so.OpError as e:
+        _m = (False, str(e))
+    st.session_state['_myret_msg'] = _m
+    st.session_state['myret_v'] = st.session_state.get('myret_v', 0) + 1
+    st.rerun()
+
+
+def _my_lot_edit(USERNAME):
+    """✏️ 내가 직접 넣은 재고 고치기 — 남은 수량(줄이기만)·구입가·정가."""
+    import pandas as pd
+    import stock_ops as _so
+    lots = _so.my_editable_lots(USERNAME)
+    _msg = st.session_state.pop('_mle_msg', None)
+    if _msg:
+        (st.success if _msg[0] else st.error)(_msg[1])
+    if not st.toggle(f"✏️ 내가 넣은 재고 고치기 ({len(lots)}건)", key="mle_open",
+                     help="➕ 내 재고 입고로 직접 넣은 재고만 고칠 수 있습니다. "
+                          "영수증 정산·대량구매로 들어온 재고는 관리자에게 요청하세요."):
+        return
+    if not lots:
+        st.caption("직접 넣은 재고가 없습니다. 영수증 정산·대량구매로 들어온 재고는 관리자에게 수정을 요청하세요.")
+        return
+    _tbl = [{"입고일": l['received_at'], "상품번호": l['product_no'], "상품명": str(l['product_name'] or '')[:40],
+             "입고(개)": int(l['qty_in'] or 0), "남은 개수": int(l['qty_left'] or 0),
+             "구입가(1개)": int(l['unit_cost'] or 0), "정가(1개)": int(l.get('list_price') or 0)} for l in lots]
+    _ed = st.data_editor(
+        pd.DataFrame(_tbl), use_container_width=True, hide_index=True,
+        key=f"mle_ed_{st.session_state.get('mle_v', 0)}",
+        disabled=["입고일", "상품번호", "상품명", "입고(개)"],
+        column_config={"남은 개수": st.column_config.NumberColumn("남은 개수 ✏️", min_value=0, step=1, format='%d'),
+                       "구입가(1개)": st.column_config.NumberColumn("구입가(1개) ✏️", min_value=0, step=10, format='%d'),
+                       "정가(1개)": st.column_config.NumberColumn("정가(1개) ✏️", min_value=0, step=10, format='%d')})
+    _chg = [(lots[i], x) for i, x in enumerate(_ed.to_dict('records'))
+            if (int(x['남은 개수'] or 0), int(x['구입가(1개)'] or 0), int(x['정가(1개)'] or 0))
+            != (_tbl[i]['남은 개수'], _tbl[i]['구입가(1개)'], _tbl[i]['정가(1개)'])]
+    st.caption("남은 개수는 **줄이기만** 됩니다(파손·분실·직접 사용 등). 늘리려면 ➕ 내 재고 입고로 새로 넣으세요. "
+               "고친 기록은 재고 사용내역에 남습니다.")
+    if not _chg:
+        return
+    _why = st.text_input("고치는 사유 *", key="mle_why", placeholder="예: 세어 보니 8개, 가격 잘못 넣음")
+    if st.button(f"✏️ {len(_chg)}건 고치기", type="primary", key="mle_go"):
+        ok, bad = [], []
+        for l, x in _chg:
+            try:
+                ok.append(f"{str(l['product_name'])[:14]}: " + _so.my_lot_edit(
+                    owner=USERNAME, lot_id=l['id'], qty_left=int(x['남은 개수'] or 0),
+                    unit_cost=int(x['구입가(1개)'] or 0), list_price=int(x['정가(1개)'] or 0), reason=_why))
+            except _so.OpError as e:
+                bad.append(f"{str(l['product_name'])[:14]}: {e}")
+        st.session_state['_mle_msg'] = (not bad, " / ".join(ok + [f"⚠️ {b}" for b in bad]))
+        st.session_state['mle_v'] = st.session_state.get('mle_v', 0) + 1
+        st.rerun()
+
+
 def _return_due(owner):
     st.subheader(f"↩️ 반품 대상 (입고 {RETURN_DAYS}일 경과)")
     st.caption("코스트코 반품 API는 없습니다. 목록만 알려드리니 매장에서 직접 처리하세요.")
@@ -2072,6 +2205,9 @@ def _return_due(owner):
         return
     import pandas as pd
     st.warning(f"⚠️ 반품 권장 {len(rows)}건")
+    if owner:
+        _my_return_pick(owner, rows)
+        return
     st.dataframe(pd.DataFrame([{
         "상품번호": r['product_no'], "상품명": r['product_name'], "보유자": r['owner'],
         "잔여(개)": r['qty_left'], "입고일": r['received_at'],
@@ -2256,6 +2392,7 @@ def _user_stock(USERNAME, sur):
             _sel = []
         if _sel and _sel[0] < len(rows):
             _my_usage(USERNAME, rows[_sel[0]])
+    _my_lot_edit(USERNAME)
 
     st.divider()
     _return_due(USERNAME)

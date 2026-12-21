@@ -468,3 +468,169 @@ def deal_receive(did, date='') -> int:
     if not n:
         raise OpError('이미 입고 처리된 추천건입니다')
     return n
+
+
+# ── ✏️ 내가 넣은 재고 고치기 · ↩️ 반품 요청 / 본인 직접 반품 (판매자) ─────────
+def _rr_conn():
+    conn = dbi._conn()
+    dbi._ensure_tables(conn)
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_return_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL, lot_id INTEGER NOT NULL, product_no TEXT DEFAULT '',
+        product_name TEXT DEFAULT '', qty INTEGER NOT NULL, memo TEXT DEFAULT '',
+        status TEXT DEFAULT 'PENDING', requested_at TEXT NOT NULL,
+        decided_at TEXT DEFAULT '', decided_by TEXT DEFAULT '')""")
+    return conn
+
+
+def _lot(conn, lot_id):
+    r = conn.execute("SELECT * FROM inventory_lots WHERE id=?", (int(lot_id),)).fetchone()
+    return dict(r) if r else None
+
+
+def my_editable_lots(owner) -> list:
+    """판매자가 바로 고칠 수 있는 재고 = 본인이 직접 넣은 입고(본인 구매)만."""
+    return [l for l in dbi.get_inventory_lots(owner=owner, only_active=False)
+            if str(l.get('status') or '') == 'ACTIVE'
+            and str(l.get('memo') or '').startswith(USER_LOT_MEMO)]
+
+
+def my_lot_edit(*, owner, lot_id, qty_left, unit_cost, list_price, reason) -> str:
+    """본인 입고 한 건 고치기 — 남은 수량은 줄이기만(늘리려면 새로 입고), 구입가·정가는 1개 기준."""
+    reason = str(reason or '').strip()
+    if not reason:
+        raise OpError('고치는 사유를 적으세요')
+    conn = dbi._conn()
+    try:
+        lot = _lot(conn, lot_id)
+    finally:
+        conn.close()
+    if (not lot or lot['owner'] != owner or str(lot.get('status')) != 'ACTIVE'
+            or not str(lot.get('memo') or '').startswith(USER_LOT_MEMO)):
+        raise OpError('본인이 직접 넣은 재고만 고칠 수 있습니다 — 나머지는 관리자에게 요청하세요')
+    cur, new = int(lot['qty_left'] or 0), int(qty_left)
+    if new < 0:
+        raise OpError('남은 수량은 0 이상이어야 합니다')
+    if new > cur:
+        raise OpError(f'남은 수량은 줄이기만 됩니다(지금 {cur}개). 늘리려면 ➕ 내 재고 입고로 새로 넣으세요')
+    done = []
+    if new < cur:
+        r = dbi.adjust_stock(owner, str(lot['product_no']), -(cur - new),
+                             f"본인 재고 수정 · {reason}", by=owner, only_lot=int(lot_id))
+        if not r.get('ok'):
+            raise OpError(r.get('msg') or '수량을 줄이지 못했습니다')
+        done.append(f'남은 수량 {cur}→{new}개')
+    uc, lp = max(0, int(unit_cost or 0)), max(0, int(list_price or 0))
+    if uc != int(lot['unit_cost'] or 0) or lp != int(lot.get('list_price') or 0):
+        conn = dbi._conn()
+        try:
+            conn.execute("UPDATE inventory_lots SET unit_cost=?, list_price=?, memo=memo||? WHERE id=?",
+                         (uc, lp, f" · 가격수정 {datetime.now():%m/%d} {reason}", int(lot_id)))
+            conn.commit()
+        finally:
+            conn.close()
+        done.append(f'구입가 {uc:,}원 · 정가 {lp:,}원')
+    if not done:
+        raise OpError('바뀐 것이 없습니다')
+    return ' · '.join(done)
+
+
+def return_requests(*, status='PENDING', owner=None) -> list:
+    conn = _rr_conn()
+    try:
+        sql = "SELECT * FROM stock_return_requests WHERE 1=1"
+        p = []
+        if status:
+            sql += " AND status=?"; p.append(status)
+        if owner:
+            sql += " AND owner=?"; p.append(owner)
+        return [dict(r) for r in conn.execute(sql + " ORDER BY id DESC LIMIT 300", p).fetchall()]
+    finally:
+        conn.close()
+
+
+def _check_items(conn, owner, items):
+    out = []
+    for it in items or []:
+        lot = _lot(conn, it.get('lot_id'))
+        q = int(it.get('qty') or 0)
+        if not lot or lot['owner'] != owner or str(lot.get('status')) != 'ACTIVE':
+            raise OpError('본인 재고만 고를 수 있습니다')
+        if q <= 0 or q > int(lot['qty_left'] or 0):
+            raise OpError(f"{str(lot['product_name'])[:20]}: 반품 수량은 1~{lot['qty_left']}개")
+        out.append((lot, q))
+    if not out:
+        raise OpError('반품할 재고를 고르세요')
+    return out
+
+
+def return_request(*, owner, items, memo='') -> int:
+    """관리자에게 매장 반품 요청. 같은 입고에 대기 중 요청이 있으면 수량만 바꾼다."""
+    conn = _rr_conn()
+    try:
+        picks = _check_items(conn, owner, items)
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for lot, q in picks:
+            ex = conn.execute("SELECT id FROM stock_return_requests WHERE lot_id=? AND status='PENDING'",
+                              (lot['id'],)).fetchone()
+            if ex:
+                conn.execute("UPDATE stock_return_requests SET qty=?, memo=?, requested_at=? WHERE id=?",
+                             (q, str(memo or ''), now, ex['id']))
+            else:
+                conn.execute("""INSERT INTO stock_return_requests
+                    (owner, lot_id, product_no, product_name, qty, memo, requested_at)
+                    VALUES (?,?,?,?,?,?,?)""",
+                    (owner, lot['id'], lot['product_no'], lot['product_name'], q, str(memo or ''), now))
+        conn.commit()
+        return len(picks)
+    finally:
+        conn.close()
+
+
+def return_close(ids, status, by='') -> int:
+    if status not in ('DONE', 'REJECTED'):
+        raise OpError('상태가 잘못됐습니다')
+    ids = [int(i) for i in ids or []]
+    if not ids:
+        return 0
+    conn = _rr_conn()
+    try:
+        n = conn.execute(f"UPDATE stock_return_requests SET status=?, decided_at=?, decided_by=? "
+                         f"WHERE status='PENDING' AND id IN ({','.join('?' * len(ids))})",
+                         [status, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), by, *ids]).rowcount
+        conn.commit()
+        return n
+    finally:
+        conn.close()
+
+
+def return_self(*, owner, items, memo='') -> dict:
+    """본인이 매장에 직접 반품 — 환불은 본인이 받으므로 재고에서만 뺀다.
+    보유자가 값을 낸(결제된) 재고만. 결제 안 된 재고는 관리자 돈이라 요청으로만."""
+    conn = _rr_conn()
+    try:
+        picks = _check_items(conn, owner, items)
+    finally:
+        conn.close()
+    bad = [str(l['product_name'])[:20] for l, _ in picks if not int(l.get('paid') or 0)]
+    if bad:
+        raise OpError('아직 값을 내지 않은 재고(관리자 돈)는 직접 반품할 수 없습니다 — 반품 요청으로 보내세요: '
+                      + ', '.join(bad))
+    done, units = 0, 0
+    for lot, q in picks:
+        r = dbi.adjust_stock(owner, str(lot['product_no']), -q,
+                             "본인 직접 매장반품" + (f" · {memo}" if str(memo or '').strip() else ''),
+                             by=owner, only_lot=int(lot['id']))
+        if not r.get('ok'):
+            raise OpError(f"{str(lot['product_name'])[:20]}: {r.get('msg')}")
+        done += 1
+        units += q
+        conn = _rr_conn()
+        try:
+            conn.execute("UPDATE stock_return_requests SET status='DONE', decided_at=?, decided_by=? "
+                         "WHERE lot_id=? AND status='PENDING'",
+                         (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), owner + '(본인 반품)', lot['id']))
+            conn.commit()
+        finally:
+            conn.close()
+    return {'lots': done, 'units': units}
