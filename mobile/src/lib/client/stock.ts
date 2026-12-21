@@ -95,6 +95,22 @@ export interface StDealReq {
 }
 export interface StDealIn { name: string; pno: string; sale: number; normal: number; split: number; limit: number; deadline: string; memo: string }
 
+// 📥 고객 반품 (관리자) · ↩️ 내 반품 (판매자)
+export interface StReturn {
+  id: number; username: string; order_no: string; order_date: string; recipient: string; product_name: string;
+  naver_no: string; costco_no: string; qty: number; split_qty: number; unit_cost: number; reason: string; memo: string;
+  status: string; returned_at: string; store_req: number; restock_owner: string; refund_amount?: number;
+  deposit_id: number; deposit_amount: number | null; done_at: string; done_by: string;
+  purchase_total: number; age: number; credited: boolean; uncredited?: boolean; fill_price?: number;
+}
+export interface StRetHit {
+  username: string; order_no: string; order_date: string; recipient: string; product_name: string; naver_no: string;
+  qty: number; order_cost: number; unit_cost: number; store_price: number; costco_no: string;
+  prev: { returned_at: string; qty: number; status: string }[];
+}
+export interface StRetSum { count: number; qty: number; amount: number }
+export interface StRetRes { ok: number; errors: string[] }
+
 export const stock = {
   me: () => call<{ username: string; is_admin: boolean }>('GET', `${B}/me`),
   overview: () => call<StOverview>('GET', `${B}/overview`),
@@ -132,4 +148,16 @@ export const stock = {
   dealReceive: (id: number, date: string) => call<{ owners: number }>('POST', `${B}/deals/${id}/receive`, { date }),
   dealRequest: (id: number, qty: number) => call<{ ok: boolean }>('POST', `${B}/deals/${id}/request`, { qty }),
   requestDecide: (id: number, approve: boolean, qty: number) => call<{ ok: boolean }>('POST', `${B}/requests/${id}/decide`, { approve, qty }),
+  returns: (view: string) => call<{ view: string; rows: StReturn[]; summary: Record<string, StRetSum>; labels: Record<string, string>; reasons: string[]; names: Record<string, string>; sellers: string[] }>('GET', `${B}/returns?view=${view}`),
+  returnOrders: (u: string, kw: string, pn: string, dfrom: string, dto: string) => call<{ rows: StRetHit[] }>('GET', `${B}/returns/orders?u=${encodeURIComponent(u)}&kw=${encodeURIComponent(kw)}&pn=${encodeURIComponent(pn)}&dfrom=${dfrom}&dto=${dto}`),
+  returnAdd: (b: Record<string, unknown>) => call<{ ok: number }>('POST', `${B}/returns`, b),
+  returnUpdate: (changes: Record<string, unknown>[]) => call<StRetRes>('POST', `${B}/returns/update`, { changes }),
+  returnFill: (ids: number[]) => call<StRetRes>('POST', `${B}/returns/fill-zero`, { ids }),
+  returnRestock: (ids: number[], owner: string) => call<StRetRes>('POST', `${B}/returns/restock`, { ids, owner }),
+  returnStore: (ids: number[], amounts: Record<number, number>) => call<{ ok: number; credited: { username: string; amount: number }[]; errors: string[] }>('POST', `${B}/returns/store`, { ids, amounts }),
+  returnDelete: (ids: number[]) => call<{ deleted: number; skipped: number }>('POST', `${B}/returns/delete`, { ids }),
+  returnCancel: (ids: number[]) => call<StRetRes>('POST', `${B}/returns/cancel`, { ids }),
+  returnCredit: (ids: number[]) => call<{ ok: number; amount: number; errors: string[] }>('POST', `${B}/returns/credit`, { ids }),
+  returnsMine: () => call<{ rows: StReturn[]; labels: Record<string, string> }>('GET', `${B}/returns/mine`),
+  returnRequest: (ids: number[], on: boolean) => call<{ ok: number; skipped: number }>('POST', `${B}/returns/request`, { ids, on }),
 };

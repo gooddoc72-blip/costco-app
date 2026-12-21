@@ -18,8 +18,9 @@ import { num } from '@/lib/fmt';
 import IntakeTab from '@/components/stock/IntakeTab';
 import LedgerTab from '@/components/stock/LedgerTab';
 import DealsTab from '@/components/stock/DealsTab';
+import ReturnsTab from '@/components/stock/ReturnsTab';
 
-type Tab = 'user' | 'in' | 'deals' | 'ledger' | 'search' | 'checks' | 'auto';
+type Tab = 'user' | 'in' | 'deals' | 'returns' | 'ledger' | 'search' | 'checks' | 'auto';
 
 const KIND_LABEL: Record<string, string> = {
   math: '장부 불일치', dup: '중복 입고 의심', cancel: '취소 주문 차감', return: '반품 미등록',
@@ -39,7 +40,7 @@ export default function StockPage() {
     stock.me().then(m => {
       setMe(m);
       const t = (p.get('tab') as Tab) || 'user';
-      setTab(m.is_admin || t === 'in' || t === 'deals' ? t : 'user');
+      setTab(m.is_admin || t === 'in' || t === 'deals' || t === 'returns' ? t : 'user');
       setUser(p.get('u') || (m.is_admin ? '' : m.username));
       setQ(p.get('q') || '');
     }).catch(e => setErr(e.message || String(e)));
@@ -65,8 +66,8 @@ export default function StockPage() {
         {me && (
           <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit flex-wrap">
             {(me.is_admin
-              ? [['user', '👤 사용자별'], ['in', '➕ 입고·고치기'], ['deals', '🏷 공지·할인·요청'], ['ledger', '💳 정산 장부'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']]
-              : [['user', '📦 내 재고'], ['in', '➕ 내 재고 입고'], ['deals', '📢 대량구매']]
+              ? [['user', '👤 사용자별'], ['in', '➕ 입고·고치기'], ['deals', '🏷 공지·할인·요청'], ['returns', '📥 고객 반품'], ['ledger', '💳 정산 장부'], ['search', '🔍 검색'], ['checks', '🩺 이상 점검'], ['auto', '🔄 자동정리']]
+              : [['user', '📦 내 재고'], ['in', '➕ 내 재고 입고'], ['deals', '📢 대량구매'], ['returns', '↩️ 내 반품']]
             ).map(([t, l]) => [t as Tab, l] as [Tab, string]).map(([t, l]) => (
               <button key={t} onClick={() => setTab(t)}
                 className={clsx('px-3 py-1.5 rounded-md text-sm', tab === t ? 'bg-white shadow font-bold' : 'text-gray-600')}>{l}</button>
@@ -77,6 +78,7 @@ export default function StockPage() {
         {me && tab === 'user' && <UserTab admin={me.is_admin} user={user} setUser={setUser} onErr={setErr} openSearch={openSearch} />}
         {me && tab === 'in' && <IntakeTab admin={me.is_admin} />}
         {me && tab === 'deals' && <DealsTab admin={me.is_admin} />}
+        {me && tab === 'returns' && <ReturnsTab admin={me.is_admin} />}
         {me?.is_admin && tab === 'ledger' && <LedgerTab />}
         {me?.is_admin && tab === 'search' && <SearchTab q={q} setQ={setQ} onErr={setErr} openUser={openUser} />}
         {me?.is_admin && tab === 'checks' && <ChecksTab onErr={setErr} openUser={openUser} openSearch={openSearch} />}

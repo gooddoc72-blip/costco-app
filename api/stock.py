@@ -351,3 +351,121 @@ class DecideIn(BaseModel):
 @router.post("/requests/{rid}/decide")
 def request_decide(rid: int, body: DecideIn, user: dict = Depends(require_admin)):
     return {"ok": _op(so.request_decide, req_id=rid, approve=body.approve, qty=body.qty, by=user["username"])}
+
+
+# ── 📥 고객 반품 (관리자) · ↩️ 내 반품 (판매자) — 규칙은 returns_ops / db_customer_return ──
+import returns_ops as ro  # noqa: E402
+
+
+def _rop(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except ro.OpError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+def _sellers() -> list:
+    from db import get_all_users
+    return [u["username"] for u in get_all_users() if not u.get("is_admin")]
+
+
+@router.get("/returns")
+def returns_list(view: str = "received", _: dict = Depends(require_admin)):
+    return {**ro.admin_list(view), "names": _names(), "sellers": _sellers()}
+
+
+@router.get("/returns/orders")
+def returns_orders(u: str = "", kw: str = Query("", max_length=80), pn: str = Query("", max_length=80),
+                   dfrom: str = "", dto: str = "", _: dict = Depends(require_admin)):
+    scope = [u] if u else _sellers()
+    return {"rows": ro.search(scope, kw, pn, dfrom, dto)}
+
+
+class ReturnIn(BaseModel):
+    username: str
+    order_no: str
+    order_date: str = ""
+    recipient: str = ""
+    product_name: str = ""
+    naver_no: str = ""
+    costco_no: str = ""
+    qty: int = 1
+    unit_cost: int = 0
+    returned_at: str = ""
+    reason: str = "단순변심"
+    memo: str = ""
+
+
+@router.post("/returns")
+def returns_add(body: ReturnIn, user: dict = Depends(require_admin)):
+    return {"ok": _rop(ro.add, **body.dict(), by=user["username"])}
+
+
+class IdsIn(BaseModel):
+    ids: list
+
+
+class ChangesIn(BaseModel):
+    changes: list
+
+
+class RestockIn(BaseModel):
+    ids: list
+    owner: str = ""
+
+
+class StoreIn(BaseModel):
+    ids: list
+    amounts: dict = {}
+
+
+@router.post("/returns/update")
+def returns_update(body: ChangesIn, user: dict = Depends(require_admin)):
+    return ro.update_many(body.changes, by=user["username"])
+
+
+@router.post("/returns/fill-zero")
+def returns_fill(body: IdsIn, user: dict = Depends(require_admin)):
+    return ro.fill_zero(body.ids, by=user["username"])
+
+
+@router.post("/returns/restock")
+def returns_restock(body: RestockIn, user: dict = Depends(require_admin)):
+    return ro.restock(body.ids, owner=body.owner, by=user["username"])
+
+
+@router.post("/returns/store")
+def returns_store(body: StoreIn, user: dict = Depends(require_admin)):
+    return _rop(ro.store, body.ids, body.amounts, by=user["username"])
+
+
+@router.post("/returns/delete")
+def returns_delete(body: IdsIn, _: dict = Depends(require_admin)):
+    res = ro.cr.delete(body.ids)
+    return {"deleted": res.get("deleted", 0), "skipped": len(res.get("skipped") or [])}
+
+
+@router.post("/returns/cancel")
+def returns_cancel(body: IdsIn, user: dict = Depends(require_admin)):
+    return ro.cancel(body.ids, by=user["username"])
+
+
+@router.post("/returns/credit")
+def returns_credit(body: IdsIn, user: dict = Depends(require_admin)):
+    return ro.credit(body.ids, by=user["username"])
+
+
+@router.get("/returns/mine")
+def returns_mine(user: dict = Depends(require_login)):
+    return ro.mine(user["username"])
+
+
+class ReqOnIn(BaseModel):
+    ids: list
+    on: bool = True
+
+
+@router.post("/returns/request")
+def returns_request(body: ReqOnIn, user: dict = Depends(require_login)):
+    res = ro.cr.set_store_request(body.ids, user["username"], on=body.on, by=user["username"])
+    return {"ok": res.get("ok", 0), "skipped": res.get("skipped", 0)}
