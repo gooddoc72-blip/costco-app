@@ -111,6 +111,13 @@ export interface StRetHit {
 export interface StRetSum { count: number; qty: number; amount: number }
 export interface StRetRes { ok: number; errors: string[] }
 
+// ⏳ 배정 대기 (관리자)
+export interface StWaitRow {
+  costco_no: string; name: string; units_in: number; units_used: number; units_assigned: number;
+  units_returned: number; units_left: number; price: number; amount: number; split_qty: number;
+}
+export interface StWait { start: string; unapplied: { date: string; n: number }[]; rows: StWaitRow[]; lots_error: boolean; names: Record<string, string> }
+
 export const stock = {
   me: () => call<{ username: string; is_admin: boolean }>('GET', `${B}/me`),
   overview: () => call<StOverview>('GET', `${B}/overview`),
@@ -160,4 +167,10 @@ export const stock = {
   returnCredit: (ids: number[]) => call<{ ok: number; amount: number; errors: string[] }>('POST', `${B}/returns/credit`, { ids }),
   returnsMine: () => call<{ rows: StReturn[]; labels: Record<string, string> }>('GET', `${B}/returns/mine`),
   returnRequest: (ids: number[], on: boolean) => call<{ ok: number; skipped: number }>('POST', `${B}/returns/request`, { ids, on }),
+  wait: () => call<StWait>('GET', `${B}/wait`),
+  waitAssign: (owner: string, items: { costco_no: string; units: number }[], bill: boolean) => call<{ ok: number; billed: number; skipped: number; failed: string[]; date: string }>('POST', `${B}/wait/assign`, { owner, items, bill }),
+  waitReturn: (items: { costco_no: string; units: number }[]) => call<{ ok: number }>('POST', `${B}/wait/return`, { items }),
+  waitStart: (date: string) => call<{ start: string }>('POST', `${B}/wait/start`, { date }),
+  waitReceipts: () => call<{ rows: { date: string; n: number }[]; word: string }>('GET', `${B}/wait/receipts`),
+  waitReceiptsDelete: (dates: string[], confirm: string) => call<{ deleted: number }>('POST', `${B}/wait/receipts/delete`, { dates, confirm }),
 };

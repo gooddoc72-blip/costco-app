@@ -469,3 +469,59 @@ class ReqOnIn(BaseModel):
 def returns_request(body: ReqOnIn, user: dict = Depends(require_login)):
     res = ro.cr.set_store_request(body.ids, user["username"], on=body.on, by=user["username"])
     return {"ok": res.get("ok", 0), "skipped": res.get("skipped", 0)}
+
+
+# ── ⏳ 배정 대기 (관리자) — 규칙은 wait_ops ──
+import wait_ops as wo  # noqa: E402
+
+
+def _wop(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except wo.OpError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/wait")
+def wait_status(_: dict = Depends(require_admin)):
+    return {**_wop(wo.status), "names": _names()}
+
+
+class WaitItemsIn(BaseModel):
+    items: list
+
+
+class WaitAssignIn(BaseModel):
+    owner: str
+    items: list
+    bill: bool = True
+
+
+@router.post("/wait/assign")
+def wait_assign(body: WaitAssignIn, user: dict = Depends(require_admin)):
+    return _wop(wo.assign, owner=body.owner, items=body.items, bill=body.bill, by=user["username"])
+
+
+@router.post("/wait/return")
+def wait_return(body: WaitItemsIn, user: dict = Depends(require_admin)):
+    return {"ok": _wop(wo.return_request, items=body.items, by=user["username"])}
+
+
+@router.post("/wait/start")
+def wait_start(body: DateIn, _: dict = Depends(require_admin)):
+    return {"start": _wop(wo.set_start, body.date)}
+
+
+@router.get("/wait/receipts")
+def wait_receipts(_: dict = Depends(require_admin)):
+    return {"rows": wo.receipt_dates(), "word": wo.DELETE_WORD}
+
+
+class WaitDelIn(BaseModel):
+    dates: list
+    confirm: str = ""
+
+
+@router.post("/wait/receipts/delete")
+def wait_receipts_delete(body: WaitDelIn, _: dict = Depends(require_admin)):
+    return {"deleted": _wop(wo.delete_receipts, body.dates, body.confirm)}
