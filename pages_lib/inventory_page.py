@@ -2159,6 +2159,72 @@ def _name_map():
         return {}
 
 
+def _order_info(seller, order_nos):
+    """판매자 DB에서 주문번호 → (주문자, 주문채널). 발송 기록이 있으면 그 채널을 쓴다."""
+    out = {}
+    nos = [str(o) for o in order_nos if str(o or '').strip()]
+    if not seller or not nos:
+        return out
+    try:
+        from db_core import get_user_db
+        conn = get_user_db(seller)
+    except Exception:
+        return out
+    q = ','.join('?' * len(nos))
+    _ch = {'naver': '네이버', 'coupang': '쿠팡', 'upload': '파일 업로드', 'manual': '수동'}
+    try:
+        for r in conn.execute(f"SELECT order_no, recipient, buyer FROM order_history WHERE order_no IN ({q})", nos):
+            out[str(r['order_no'])] = [str(r['buyer'] or r['recipient'] or ''), '네이버']
+    except Exception:
+        pass
+    try:
+        for r in conn.execute(f"SELECT order_no, recipient, platform FROM dispatch_log WHERE order_no IN ({q})", nos):
+            o = out.setdefault(str(r['order_no']), ['', ''])
+            o[0] = o[0] or str(r['recipient'] or '')
+            o[1] = _ch.get(str(r['platform'] or ''), str(r['platform'] or '')) or o[1]
+    except Exception:
+        pass
+    conn.close()
+    return out
+
+
+def _my_usage(USERNAME, row):
+    """내 재고 한 상품의 사용내역 — 최근 출고부터 위에서 아래로."""
+    import pandas as pd
+    pno = str(row.get('product_no') or '')
+    st.markdown(f"#### 📤 사용내역 — {row.get('product_name') or pno} ({pno})")
+    try:
+        from db_inventory import get_product_history
+        from stock_audit import PLATFORM_LABEL
+        h = get_product_history(USERNAME, pno)
+    except Exception as e:
+        st.error(f"사용내역을 읽지 못했습니다: {e}")
+        return
+    mv = sorted(h['moves'], key=lambda m: (str(m.get('dispatched_at') or m.get('created_at') or ''), m['id']),
+                reverse=True)
+    if not mv:
+        st.info("이 재고에서 나간 기록이 없습니다.")
+        return
+    nm = _name_map()
+    info = {}
+    for sl in {str(m.get('seller') or '') for m in mv}:
+        for k, v in _order_info(sl, [m.get('order_no') for m in mv if m.get('seller') == sl]).items():
+            info[(sl, k)] = v
+    _out = sum(int(m['qty'] or 0) for m in mv)
+    st.caption(f"{len(mv)}건 · 나간 수량 {_out}개 — 수량이 −면 되돌린 것. "
+               "'빌려 간 사용자'가 있으면 다른 판매자가 내 재고로 판 것입니다.")
+    st.dataframe(pd.DataFrame([{
+        '출고일자': str(m.get('dispatched_at') or m.get('created_at') or '')[:10],
+        '수량': int(m['qty'] or 0),
+        '주문자': info.get((m.get('seller'), str(m.get('order_no') or '')), ['', ''])[0],
+        '주문채널': info.get((m.get('seller'), str(m.get('order_no') or '')), ['', ''])[1]
+                   or PLATFORM_LABEL.get(m.get('platform') or '', m.get('platform') or ''),
+        '빌려 간 사용자': '' if m.get('seller') == USERNAME else nm.get(m.get('seller'), m.get('seller')),
+        '구분': PLATFORM_LABEL.get(m.get('platform') or '', m.get('platform') or ''),
+        '주문번호': str(m.get('order_no') or ''),
+    } for m in mv]), use_container_width=True, hide_index=True)
+
+
 def _user_stock(USERNAME, sur):
     st.subheader("📦 내 재고")
     rows = get_stock_summary(owner=USERNAME)
@@ -2168,7 +2234,7 @@ def _user_stock(USERNAME, sur):
         import pandas as pd
         # 얼마짜리를 얼마에 샀는지 — 할인을 얼마나 받았는지 남겨야 나중에
         # 타인에게 넘길 값을 정하거나 수익을 따질 때 근거가 된다.
-        st.dataframe(pd.DataFrame([{
+        _my_ev = st.dataframe(pd.DataFrame([{
             "상품번호": r['product_no'], "상품명": r['product_name'],
             "잔여(개)": r['qty_left'], "입고(개)": r['qty_in'],
             "정가": int(r.get('list_price') or 0),
@@ -2178,10 +2244,18 @@ def _user_stock(USERNAME, sur):
             "최초입고": r['oldest_at'], "경과": _age_badge(r['age_days']),
         } for r in rows]), use_container_width=True, hide_index=True,
             column_config={_k: st.column_config.NumberColumn(_k, format='%d')
-                           for _k in ("정가", "구입가", "할인", "재고금액")})
+                           for _k in ("정가", "구입가", "할인", "재고금액")},
+            on_select="rerun", selection_mode="single-row", key="my_stock_tbl")
         st.caption("수량·금액은 **판매 1개 기준**입니다(소분 상품이면 1팩이 여러 개). "
                    "정가는 할인 전 영수증 단가, 구입가는 실제 지불한 단가입니다. "
-                   "이 기능 이전에 입고된 재고는 정가가 0으로 보입니다.")
+                   "이 기능 이전에 입고된 재고는 정가가 0으로 보입니다. "
+                   "**상품 줄을 누르면 아래에 사용내역이 나옵니다.**")
+        try:
+            _sel = list(_my_ev.selection.rows)
+        except Exception:
+            _sel = []
+        if _sel and _sel[0] < len(rows):
+            _my_usage(USERNAME, rows[_sel[0]])
 
     st.divider()
     _return_due(USERNAME)
