@@ -110,7 +110,7 @@ COUPANG_SHIP_FEE_RATE = 0.033
 def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agency_fee=0,
                 channel: str = 'naver', fee_rate: float | None = None,
                 ship_fee_rate: float | None = None,
-                vat: bool = False, tax_free: bool = False) -> dict:
+                vat: bool = False, tax_free: bool = False, pack_cost=0) -> dict:
     """마진계산기 전용 — 채널(네이버/쿠팡)·부가세를 반영한 마진.
 
     금액 기준(사람이 넣는 값):
@@ -119,6 +119,7 @@ def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agen
       쿠팡 판매수수료          → 부가세 별도 요율 (실제 차감 = 요율 × 1.1)
       쿠팡 배송비 수수료        → 부가세 포함 요율
       포장비·구매대행비         → 부가세 별도 (실제 지출 = 금액 × 1.1)
+      포장부자재(pack_cost)     → 부가세 포함 (사용자가 직접 사는 박스·테이프·아이스팩 등)
 
     마진(부가세 전) = 판매가 + 고객배송비 − 수수료들 − 택배비 − 포장비×1.1
                      − 구매대행비×1.1 − 매입가
@@ -141,8 +142,9 @@ def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agen
     ship, cost = int(ship_cost or 0), int(cost or 0)
     box, agency = max(0, int(box_cost or 0)), max(0, int(agency_fee or 0))
     box_vat, agency_vat = int(round(box * 0.1)), int(round(agency * 0.1))
+    pack = max(0, int(pack_cost or 0))
     margin = (sale + cship - fee - ship_fee - ship - box - box_vat
-              - agency - agency_vat - cost)
+              - agency - agency_vat - pack - cost)
 
     out_vat = in_vat = vat_pay = 0
     in_parts, out_parts = {}, {}
@@ -152,14 +154,15 @@ def margin_full(sale_price, cost, ship_cost=0, box_cost=0, customer_ship=0, agen
         in_parts = {'매입금액': int(round(cost / 11)),
                     '수수료': int(round((fee + ship_fee) / 11)),
                     '택배비': int(round(ship / 11)),
-                    '포장비': box_vat, '구매대행비': agency_vat}
+                    '포장비': box_vat, '구매대행비': agency_vat,
+                    '포장부자재': int(round(pack / 11))}
         in_vat = sum(in_parts.values())
         vat_pay = out_vat - in_vat
     net = margin - vat_pay
     return {'channel': ch, 'sale': sale, 'customer_ship': cship,
             'fee_base': fee_base, 'fee_vat': fee_vat, 'fee': fee, 'ship_fee': ship_fee,
             'ship': ship, 'box': box, 'box_vat': box_vat,
-            'agency': agency, 'agency_vat': agency_vat, 'cost': cost,
+            'agency': agency, 'agency_vat': agency_vat, 'pack': pack, 'cost': cost,
             'margin': margin, 'margin_rate': (margin / sale * 100) if sale else 0.0,
             'vat': bool(vat), 'tax_free': bool(tax_free),
             'out_vat': out_vat, 'in_vat': in_vat, 'vat_pay': vat_pay,

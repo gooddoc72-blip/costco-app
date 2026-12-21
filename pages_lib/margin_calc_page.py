@@ -39,6 +39,10 @@ def render(USERNAME, IS_ADMIN, settings):
                                value=_i(settings.get('shipping_cost')), key="mcp_ship",
                                help="택배사에 내는 원가입니다. 기본값은 관리자가 정한 내 택배비입니다.")
         box = agency = 0
+        pack = st.number_input("포장부자재 비용 (부가세 포함)", min_value=0, step=50,
+                               value=_i(settings.get('box_cost')), key="mcp_pack",
+                               help="1개 보내는 데 드는 박스·테이프·아이스팩·완충재 등 포장 부자재 비용입니다. "
+                                    "기본값은 내 설정의 박스비입니다 — 실제와 다르면 고치세요.")
         if IS_ADMIN:
             c3, c4 = st.columns(2)
             box = c3.number_input("포장비 (부가세 별도)", min_value=0, step=50,
@@ -88,7 +92,7 @@ def render(USERNAME, IS_ADMIN, settings):
     b = pricing.margin_full(sale, cost, ship, box, customer_ship=cship, agency_fee=agency,
                             channel=('coupang' if coupang else 'naver'),
                             fee_rate=fee_rate, ship_fee_rate=sfee_rate,
-                            vat=vat, tax_free=tax_free)
+                            vat=vat, tax_free=tax_free, pack_cost=pack)
     _pct, _spct = fee_rate * 100, sfee_rate * 100
 
     # ── ③ 결과 ──
@@ -138,6 +142,8 @@ def render(USERNAME, IS_ADMIN, settings):
             _parts.append(f"− 포장비 {fmt(box)}+부가세 {fmt(b['box_vat'])}")
         if agency:
             _parts.append(f"− 구매대행비 {fmt(agency)}+부가세 {fmt(b['agency_vat'])}")
+        if pack:
+            _parts.append(f"− 포장부자재 {fmt(pack)}")
         _parts.append(f"− 매입금액 {fmt(cost)}")
         st.caption(" ".join(_parts) + f" = **{fmt(b['margin'])}원**")
 
@@ -151,7 +157,7 @@ def render(USERNAME, IS_ADMIN, settings):
                 t1.metric("매출부가세", f"{fmt(b['out_vat'])}원",
                           help="판매가 + 고객택배비의 부가세")
                 t2.metric("매입부가세", f"{fmt(b['in_vat'])}원",
-                          help=f"매입가 + {ch_label} 수수료 + 택배비의 부가세")
+                          help=f"매입가 + {ch_label} 수수료 + 택배비 + 포장부자재의 부가세")
                 t3.metric(_w, f"{fmt(abs(b['vat_pay']))}원",
                           help="매출부가세 − 매입부가세")
 
@@ -161,6 +167,8 @@ def render(USERNAME, IS_ADMIN, settings):
                 _in = [("매입가", cost, b['in_parts']['매입금액']),
                        (f"{ch_label} 수수료", b['fee'] + b['ship_fee'], b['in_parts']['수수료']),
                        ("택배비", ship, b['in_parts']['택배비'])]
+                if pack:
+                    _in.append(("포장부자재", pack, b['in_parts']['포장부자재']))
                 if box:
                     _in.append(("포장비 (부가세 별도)", box, b['in_parts']['포장비']))
                 if agency:
