@@ -21,9 +21,12 @@ import ReceiptPanel from '@/components/rsettle/ReceiptPanel';
 import DispatchPanel from '@/components/rsettle/DispatchPanel';
 import CoveragePanel from '@/components/rsettle/CoveragePanel';
 import ReturnPanel from '@/components/rsettle/ReturnPanel';
+import MatchExtraPanel from '@/components/rsettle/MatchExtraPanel';
 
 type Act = '' | 'ok' | 'stock' | 'cut';
-interface Pending { act?: Act; qty?: number; amount?: number; memo?: string }
+/** 기계가 추측해 붙인 근거 — '추측으로 붙은 것만' 거르기 */
+const GUESS = new Set(['ai', 'name', 'shopping-name', 'stock']);
+interface Pending { act?: Act; qty?: number; amount?: number; memo?: string; pack?: number; cno?: string; unit?: number; savePack?: boolean }
 
 function today(): string {
   const d = new Date();
@@ -41,6 +44,7 @@ export default function ReceiptSettlePage() {
   const [pend, setPend] = useState<Record<string, Pending>>({});
   const [userF, setUserF] = useState('');
   const [onlyFlag, setOnlyFlag] = useState(false);
+  const [onlyGuess, setOnlyGuess] = useState(false);
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get('date');
@@ -74,14 +78,16 @@ export default function ReceiptSettlePage() {
 
   const rows = v?.rows || [];
   const shown = useMemo(() => rows.filter(r =>
-    (!userF || r.username === userF) && (!onlyFlag || (r.flag && !r.ok))), [rows, userF, onlyFlag]);
+    (!userF || r.username === userF) && (!onlyFlag || (r.flag && !r.ok))
+    && (!onlyGuess || GUESS.has(r.via))), [rows, userF, onlyFlag, onlyGuess]);
   const nPend = Object.keys(pend).length;
 
   const setP = (r: RsRow, p: Pending) => setPend(m => {
     const cur = { ...(m[k(r)] || {}), ...p };
     const n = { ...m };
     const same = (cur.act === undefined || cur.act === '') && cur.qty === undefined
-      && cur.amount === undefined && cur.memo === undefined;
+      && cur.amount === undefined && cur.memo === undefined && cur.pack === undefined
+      && cur.cno === undefined && cur.unit === undefined && !cur.savePack;
     if (same) delete n[k(r)]; else n[k(r)] = cur;
     return n;
   });
@@ -91,7 +97,11 @@ export default function ReceiptSettlePage() {
     for (const r of rows) {
       const p = pend[k(r)];
       if (!p) continue;
-      if (p.qty !== undefined || p.amount !== undefined || p.memo !== undefined)
+      // 묶음·번호·실단가를 고쳤으면 'fix'(청구액을 안 적으면 서버가 다시 계산), 아니면 종전 'edit'
+      if (p.pack !== undefined || p.cno !== undefined || p.unit !== undefined || p.savePack)
+        acts.push({ username: r.username, order_no: r.order_no, action: 'fix', qty: p.qty, amount: p.amount, memo: p.memo,
+          pack: p.pack, costco_no: p.cno, unit_price: p.unit, save_pack: !!p.savePack });
+      else if (p.qty !== undefined || p.amount !== undefined || p.memo !== undefined)
         acts.push({ username: r.username, order_no: r.order_no, action: 'edit', qty: p.qty, amount: p.amount, memo: p.memo });
       if (p.act === 'ok') acts.push({ username: r.username, order_no: r.order_no, action: 'ok' });
       if (p.act === 'stock' || p.act === 'cut') acts.push({ username: r.username, order_no: r.order_no, action: p.act });
@@ -223,6 +233,8 @@ export default function ReceiptSettlePage() {
               onDone={(nv, t) => { setV(nv); setPend({}); setErr(''); setMsg(t); }} />
             <AssignPanel v={v} day={day} busy={busy} setBusy={setBusy} onErr={setErr}
               onDone={(nv, t) => { setV(nv); setPend({}); setErr(''); setMsg(t); }} />
+            <MatchExtraPanel v={v} day={day} busy={busy} setBusy={setBusy} onErr={setErr}
+              onDone={(nv, t) => { setV(nv); setPend({}); setErr(''); setMsg(t); }} />
             <ReturnPanel day={day} ver={v} busy={busy} setBusy={setBusy} onErr={setErr}
               onCancelled={async t => { setMsg(t); await load(day); }} />
 
@@ -260,6 +272,9 @@ export default function ReceiptSettlePage() {
                 <label className="text-xs flex items-center gap-1">
                   <input type="checkbox" checked={onlyFlag} onChange={e => setOnlyFlag(e.target.checked)} /> 확인 필요만
                 </label>
+                <label className="text-xs flex items-center gap-1" title="AI·이름·재고로 붙은 줄 — 번호로 붙은 줄도 수량·금액이 틀릴 수 있으니 기본은 전부 보기">
+                  <input type="checkbox" checked={onlyGuess} onChange={e => setOnlyGuess(e.target.checked)} /> 추측으로 붙은 것만
+                </label>
                 {userF && <button onClick={() => setUserF('')} className="text-xs underline">사용자 필터 해제</button>}
                 <span className="flex-1" />
                 <button onClick={() => setPend({})} disabled={!nPend || busy} className="text-xs px-2 py-1 border rounded disabled:opacity-40">되돌리기</button>
@@ -272,7 +287,9 @@ export default function ReceiptSettlePage() {
                     <th className="p-2 text-left">처리</th><th className="p-2 text-left">확인</th>
                     <th className="p-2 text-left">판매자</th><th className="p-2 text-left">주문번호</th>
                     <th className="p-2 text-left">상품명</th><th className="p-2 text-right">수량</th>
-                    <th className="p-2 text-right">정가</th><th className="p-2 text-right">실단가</th>
+                    <th className="p-2 text-right" title="주문 1건이 쓴 영수증 팩 수(10개입 2팩을 한 건으로 보냈으면 2)">묶음</th>
+                    <th className="p-2 text-left" title="그날 영수증 품목 중에서 고릅니다. 바꾸면 그 품목 실단가로 다시 계산">코스트코번호</th>
+                    <th className="p-2 text-right">정가</th><th className="p-2 text-right" title="팩(영수증 1줄) 단가 — 고치면 청구액을 다시 계산">실단가</th>
                     <th className="p-2 text-right">청구액</th><th className="p-2 text-left">근거</th><th className="p-2 text-left">메모</th>
                   </tr></thead>
                   <tbody>{shown.map(r => {
@@ -295,8 +312,24 @@ export default function ReceiptSettlePage() {
                         <td className="p-1 text-right"><input type="number" min={1} value={p.qty ?? r.qty}
                           onChange={e => setP(r, { qty: Number(e.target.value) === r.qty ? undefined : Number(e.target.value) })}
                           className="w-14 border rounded px-1 py-1 text-right" /></td>
+                        <td className="p-1 text-right whitespace-nowrap">
+                          <input type="number" min={1} max={50} value={p.pack ?? (r.pack || 1)}
+                            onChange={e => setP(r, { pack: Number(e.target.value) === (r.pack || 1) ? undefined : Math.max(1, Math.min(50, Number(e.target.value) || 1)) })}
+                            className="w-12 border rounded px-1 py-1 text-right" />
+                          {p.pack !== undefined && <label className="block text-[10px] text-gray-500" title="이 묶음 값을 그 사용자 상품DB에 저장해 다음 주문부터 자동 적용">
+                            <input type="checkbox" checked={!!p.savePack} onChange={e => setP(r, { savePack: e.target.checked || undefined })} /> 상품DB 저장</label>}
+                        </td>
+                        <td className="p-1">
+                          <select value={p.cno ?? r.costco_no} onChange={e => setP(r, { cno: e.target.value === r.costco_no ? undefined : e.target.value })}
+                            className="border rounded px-1 py-1 bg-white max-w-[9rem]">
+                            {!(v.receipt_opts || []).some(o => o.costco_no === r.costco_no) && <option value={r.costco_no}>{r.costco_no || '(없음)'}</option>}
+                            {(v.receipt_opts || []).map(o => <option key={o.costco_no} value={o.costco_no}>{o.costco_no} · {o.name.slice(0, 14)} · {num(o.price)}</option>)}
+                          </select>
+                        </td>
                         <td className="p-2 text-right">{r.list_price ? num(r.list_price) : ''}</td>
-                        <td className="p-2 text-right">{num(r.unit_price)}</td>
+                        <td className="p-1 text-right"><input type="number" min={0} step={100} value={p.unit ?? r.unit_price}
+                          onChange={e => setP(r, { unit: Number(e.target.value) === r.unit_price ? undefined : Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-20 border rounded px-1 py-1 text-right" /></td>
                         <td className="p-1 text-right"><input type="number" min={0} step={100} value={p.amount ?? r.amount}
                           onChange={e => setP(r, { amount: Number(e.target.value) === r.amount ? undefined : Number(e.target.value) })}
                           className="w-24 border rounded px-1 py-1 text-right" /></td>
@@ -309,6 +342,7 @@ export default function ReceiptSettlePage() {
                 </table>
               </div>
               <div className="px-3 py-2 text-[11px] text-gray-500">
+                묶음·코스트코번호·실단가를 고치고 청구액을 그대로 두면 (실단가 ÷ 소분) × 수량 × 묶음으로 다시 계산합니다(청구액을 적으면 그 값).<br />
                 ✅ 영수증가로 청구 = 그날 산 물건이 맞다 · 📦 재고에서 나감 = 누군가의 재고에서 나갔다(영수증에 없는 발송건으로 옮겨 보유자를 정함) · ✂️ 끊기 = 이번 청구에서 뺌.
                 고친 값은 다시 매칭해도 유지됩니다.
               </div>

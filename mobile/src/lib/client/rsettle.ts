@@ -10,7 +10,10 @@ export interface RsRow {
   product_name: string; costco_no: string; qty: number; unit_price: number; list_price: number;
   amount: number; prev_cost: number; via: string; via_label: string; memo: string;
   stock_owner: string; edited: boolean; flag: string; ok: boolean;
+  /** 묶음(주문 1건이 쓴 영수증 팩 수) · 소분 */
+  pack?: number; split_qty?: number;
 }
+export interface RsReceiptOpt { costco_no: string; name: string; price: number; qty: number; used: number }
 export interface RsUser { username: string; name: string; count: number; amount: number; unmatched: number }
 export interface RsUnmatched {
   username: string; name: string; order_no: string; recipient: string; product_name: string;
@@ -31,6 +34,7 @@ export interface RsView {
   undecided?: number; total?: number; notes?: Record<string, number>; receipt_changed?: string;
   unmatched_detail?: { orders: RsUnmatchedDetail[]; owners: RsOwner[]; error?: string };
   assign?: { rows: RsAssignRow[]; error: string };
+  receipt_opts?: RsReceiptOpt[];
   manual_dup?: { username: string; name: string; order_no: string; product_name: string; costco_no: string; amount: number }[];
 }
 export interface RsUnmatchedDetail {
@@ -65,8 +69,9 @@ export interface ReceiptCheck {
   outliers: { name: string; qty: number; unit_price: number; amount: number; why: string }[];
 }
 export interface RowAction {
-  username: string; order_no: string; action: 'ok' | 'unok' | 'stock' | 'cut' | 'edit';
+  username: string; order_no: string; action: 'ok' | 'unok' | 'stock' | 'cut' | 'edit' | 'fix';
   qty?: number; amount?: number; memo?: string;
+  pack?: number; costco_no?: string; unit_price?: number; save_pack?: boolean;
 }
 export interface FinalizeRes {
   saved: number; applied: number; users: number; total: number; dropped: number; learned: number;
@@ -93,6 +98,10 @@ export const rsettle = {
   receiptSave: (d: string, rows: ReceiptRow[]) =>
     call<{ count: number; new: number; updated: number; removed: number; priced: number; price_skip: number; filled: number; fill_date: string; dates: string[] }>(
       'POST', `${B}/day/${d}/receipt/save`, { rows }),
+  manualMatch: (d: string, picks: { username: string; order_no: string; costco_no: string; qty: number; amount?: number }[]) =>
+    call<RsView & { result: { added: number; amount: number } }>('POST', `${B}/day/${d}/manual-match`, { picks }),
+  adminAdd: (d: string, x: { username: string; costco_no?: string; name?: string; qty: number; amount?: number; memo?: string }) =>
+    call<RsView & { result: { added: number; amount: number; name: string } }>('POST', `${B}/day/${d}/admin-add`, x),
   receiptDelete: (d: string) => call<{ deleted: number }>('POST', `${B}/day/${d}/receipt/delete`, {}),
 };
 

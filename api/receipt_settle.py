@@ -38,10 +38,14 @@ class MatchReq(BaseModel):
 class RowAction(BaseModel):
     username: str
     order_no: str
-    action: str                 # ok | unok | stock | cut | edit
+    action: str                 # ok | unok | stock | cut | edit | fix
     qty: int | None = None
     amount: int | None = None
     memo: str | None = None
+    pack: int | None = None            # fix — 묶음(주문 1건이 쓴 영수증 팩 수)
+    costco_no: str | None = None       # fix — 그날 영수증 품목 번호로 바꾸기
+    unit_price: int | None = None      # fix — 실단가(팩)
+    save_pack: bool = False            # fix — 묶음을 상품DB에도 저장
 
 
 class RowsReq(BaseModel):
@@ -478,3 +482,40 @@ def ret_done(d: str, req: IdsReq, admin: dict = Depends(require_admin)):
 def ret_cancel(d: str, req: IdsReq, admin: dict = Depends(require_admin)):
     r = _dop(_xops.returns_cancel, d, req.ids)
     return {**r, **_dop(_xops.returns, d)}
+
+
+# ── ✏️ 매칭 수정 확장 — 수동 매칭 · 관리자 항목 추가 ─────────────────
+class ManualPick(BaseModel):
+    username: str
+    order_no: str
+    costco_no: str
+    qty: int = 1
+    amount: int = 0
+
+
+class ManualReq(BaseModel):
+    picks: list[ManualPick]
+
+
+class AdminAddReq(BaseModel):
+    username: str
+    costco_no: str = ''
+    name: str = ''
+    qty: int = 1
+    amount: int = 0
+    memo: str = ''
+
+
+@router.post("/day/{d}/manual-match")
+def manual_match(d: str, req: ManualReq, admin: dict = Depends(require_admin)):
+    ds = _d(d)
+    r = _dop(svc.manual_match, ds, [_dump(p) for p in req.picks], by=admin['username'])
+    return {'result': r, **svc.view(ds)}
+
+
+@router.post("/day/{d}/admin-add")
+def admin_add(d: str, req: AdminAddReq, admin: dict = Depends(require_admin)):
+    ds = _d(d)
+    r = _dop(svc.admin_add, ds, req.username, req.costco_no, req.name, req.qty, req.amount, req.memo,
+             by=admin['username'])
+    return {'result': r, **svc.view(ds)}

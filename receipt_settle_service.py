@@ -305,6 +305,186 @@ def _unmatch(alloc, d, keys, items, keep_draft=False):
     return len(drop)
 
 
+def _receipt_opts(items, rows=None):
+    """그날 영수증 품목(번호별 한 줄) — 매칭 수정·수동 매칭·관리자 추가가 고르는 목록.
+    used = 그 번호에 이미 붙은 주문 수(온라인몰 제외) — 영수증 수량보다 많이 붙이는지 보게 한다."""
+    used = {}
+    for r in rows or []:
+        c = _rs._norm(r.get('costco_no'))
+        if c and str(r.get('via') or '') != 'online':
+            used[c] = used.get(c, 0) + 1
+    out, seen = [], set()
+    for it in items or []:
+        c = _rs._norm(it.get('상품번호'))
+        if not c or c in seen:
+            continue
+        seen.add(c)
+        out.append({'costco_no': c, 'name': _rs._norm(it.get('상품명')),
+                    'price': int(float(it.get('단가') or 0)), 'qty': int(it.get('수량') or 1),
+                    'used': used.get(c, 0)})
+    return out
+
+
+def _fix_row(d, r, a, items, by=''):
+    """✏️ 매칭 수정(Streamlit _render_unmatch_panel과 같은 규칙) — 수량·묶음·코스트코번호·실단가·청구액.
+
+    번호만 바꾸면 그 영수증 품목 실단가를 쓴다. 청구액을 따로 주지 않으면
+    (실단가 ÷ 소분) × 수량 × 묶음으로 다시 계산한다. 번호는 그날 영수증 품목 중에서만
+    (아니면 영수증 남은 수량 대조가 깨진다) — 지금 붙은 번호는 그대로 둘 수 있다.
+    save_pack이면 그 사용자 상품DB 묶음 배수에 저장해 다음 주문부터 자동 적용.
+    """
+    opts = {o['costco_no']: o for o in _receipt_opts(items)}
+    old_c = str(r.get('costco_no') or '')
+    old_u = int(r.get('unit_price') or 0)
+    old_q, old_pk = int(r.get('qty') or 1), max(1, int(r.get('pack') or 1))
+    q = max(1, int(a['qty'])) if a.get('qty') is not None else old_q
+    pk = max(1, min(50, int(a['pack']))) if a.get('pack') is not None else old_pk
+    c = _rs._norm(a.get('costco_no')) if a.get('costco_no') is not None else old_c
+    if c and c != old_c and c not in opts:
+        raise ValueError(f"그날 영수증에 없는 상품번호입니다: {c}")
+    u = max(0, int(a['unit_price'])) if a.get('unit_price') is not None else old_u
+    if c != old_c and u == old_u and c in opts:
+        u = opts[c]['price']
+    split = max(1, int(r.get('split_qty') or 1))
+    changed = (q, pk, c, u) != (old_q, old_pk, old_c, old_u)
+    if a.get('amount') is not None:
+        amt = max(0, int(a['amount']))
+    elif changed:
+        amt = (u // split) * q * pk
+    else:
+        amt = int(r.get('amount') or 0)
+    r.update({'qty': q, 'pack': pk, 'costco_no': c, 'unit_price': u, 'amount': amt, '_edited': True,
+              'memo': str(r.get('memo') or '') or '관리자 수정'})
+    if c and c != old_c and opts.get(c, {}).get('name'):
+        r['memo'] = f"관리자 수정 → {opts[c]['name'][:20]}"
+    if pk != old_pk:
+        r['memo'] = f"묶음 {pk}팩/주문 (관리자 수정)"
+    if a.get('memo') is not None:
+        r['memo'] = str(a['memo'])
+    if a.get('save_pack'):
+        try:
+            from db import set_pack_multiplier
+            un = str(r.get('username') or '')
+            pm = _rs._naver_to_product_map(un)
+            prod = pm.get(_rs._norm(r.get('naver_no'))) or pm.get(_rs._norm(c))
+            if prod and prod.get('id'):
+                set_pack_multiplier(un, prod['id'], pk)
+                r['_pack_saved'] = True
+        except Exception:
+            pass
+    # 이미 처리한 빌려 출고 — 바뀐 수량·금액으로 다시 처리(청구·차감·적립)
+    if r.get('borrow_done'):
+        _sc.uncommit_borrow([r])
+        _sc.commit_borrow(d, [r], by=by)
+
+
+def _add_rows(d, alloc, new_rows, by):
+    """새 배치행을 작업본에 얹고 초안에도 남긴다(다시 매칭해도 유지). 끊어 둔 표시는 지운다."""
+    _rs.merge_matches(alloc, new_rows, [])
+    try:
+        _ds.upsert_draft_rows(d, new_rows, created_by=by)
+    except Exception:
+        pass
+    cm = dict(alloc.get('_cut') or {})
+    for r in new_rows:
+        cm.pop('\t'.join(_key(r)), None)
+    alloc['_cut'] = cm
+    alloc['user_summary'] = _rs._summarize(alloc['rows'])
+    save_work(d, alloc, by)
+
+
+def manual_match(d, picks, by=''):
+    """🔗 수동 매칭 — 영수증에 없는 발송건에 그날 영수증 품목을 골라 잇는다(그 실단가로).
+
+    picks: [{username, order_no, costco_no, qty?, amount?}] — amount를 안 주면
+    (실단가 ÷ 소분) × 수량 × 묶음(그 사용자 상품DB 기준).
+    """
+    d = str(d)
+    alloc = load_work(d)
+    if not alloc:
+        raise ValueError('먼저 매칭을 실행하세요.')
+    items = receipt_items(d)
+    opts = {o['costco_no']: o for o in _receipt_opts(items)}
+    un = {_key(o): o for o in alloc.get('unmatched_orders') or []}
+    pmc, new = {}, []
+    for p in picks or []:
+        k = (str(p.get('username') or ''), str(p.get('order_no') or ''))
+        o = un.get(k)
+        if not o:
+            raise ValueError(f"영수증에 없는 발송건 목록에 없는 주문입니다: {k[1]}")
+        c = _rs._norm(p.get('costco_no'))
+        m = opts.get(c)
+        if not m:
+            raise ValueError(f"그날 영수증에 없는 상품번호입니다: {c or '(비어 있음)'}")
+        if k[0] not in pmc:
+            try:
+                pmc[k[0]] = _rs._naver_to_product_map(k[0])
+            except Exception:
+                pmc[k[0]] = {}
+        prod = pmc[k[0]].get(_rs._norm(o.get('naver_no'))) or pmc[k[0]].get(c)
+        split, pack = _rs._split_pack(prod) if prod else (max(1, int(o.get('split_qty') or 1)), 1)
+        q = max(1, int(p.get('qty') or o.get('qty') or 1))
+        amt = int(p.get('amount') or 0)
+        if amt <= 0:
+            amt = (m['price'] // max(1, split)) * q * max(1, pack)
+        new.append({'username': k[0], 'order_no': k[1], 'order_date': o.get('order_date', '') or d,
+                    'costco_no': c, 'naver_no': o.get('naver_no', ''),
+                    'product_name': o.get('product_name', ''), 'recipient': o.get('recipient', ''),
+                    'qty': q, 'unit_price': m['price'], 'amount': amt,
+                    'prev_cost': int(o.get('prev_cost') or 0), 'via': 'manual',
+                    'split_qty': max(1, split), 'pack': max(1, pack),
+                    'memo': f"수동 매칭 → {m['name'][:20]}", '_edited': True,
+                    # 사람이 확인한 짝 — 정산 때 제품DB의 틀린 코스트코번호도 이걸로 고친다
+                    'confirmed': True})
+    if not new:
+        raise ValueError('이을 주문을 고르세요.')
+    _add_rows(d, alloc, new, by)
+    return {'added': len(new), 'amount': sum(r['amount'] for r in new)}
+
+
+def admin_add(d, username, costco_no='', name='', qty=1, amount=0, memo='', by=''):
+    """➕ 관리자 항목 추가 — 주문 목록에 없는 청구(교환 재발송·누락분·대신 산 물건).
+
+    영수증 품목을 고르면 그 품목 남은 수량에서 빠지고(MEMO 행 규칙), 안 고르면 금액만 청구.
+    잘못 넣었으면 배치 상세에서 ✂️ 끊기.
+    """
+    from db import get_all_users
+    d = str(d)
+    alloc = load_work(d)
+    if not alloc:
+        raise ValueError('먼저 매칭을 실행하세요.')
+    u = str(username or '').strip()
+    if u not in {x['username'] for x in get_all_users() or []}:
+        raise ValueError('사용자를 고르세요.')
+    opts = {o['costco_no']: o for o in _receipt_opts(receipt_items(d))}
+    c = _rs._norm(costco_no)
+    if c and c not in opts:
+        raise ValueError(f"그날 영수증에 없는 상품번호입니다: {c}")
+    q = max(1, int(qty or 1))
+    nm = str(name or '').strip() or (opts[c]['name'] if c else '')
+    amt = int(amount or 0) or ((opts[c]['price'] * q) if c else 0)
+    if not nm or amt <= 0:
+        raise ValueError('상품명(또는 영수증 품목)과 0보다 큰 청구액이 필요합니다.')
+    stamp = datetime.now().strftime('%H%M%S%f')[:10]
+    memo = str(memo or '').strip() or '관리자 추가'
+    if c:
+        rows = _rs.build_memo_rows([{'username': u, 'costco_no': c, 'product_name': nm,
+                                     'unit_price': amt // q, 'qty': q, 'memo': memo}], d)
+        for r in rows:
+            r['amount'] = amt
+            r['order_no'] += '-' + stamp
+    else:
+        rows = [{'username': u, 'order_no': f'ADD-{d}-{stamp}', 'order_date': d, 'costco_no': '',
+                 'naver_no': '', 'product_name': nm, 'qty': q, 'unit_price': amt, 'amount': amt,
+                 'prev_cost': 0, 'via': 'memo', 'memo': memo, 'split_qty': 1, 'pack': 1}]
+    if not rows:
+        raise ValueError('항목을 만들지 못했습니다.')
+    for r in rows:
+        r['_edited'] = True
+    _add_rows(d, alloc, rows, by)
+    return {'added': len(rows), 'amount': amt, 'name': nm}
+
+
 def row_actions(d, actions, by=''):
     """actions: [{username, order_no, action: ok|unok|stock|cut|edit, qty?, amount?, memo?}]"""
     d = str(d)
@@ -341,6 +521,11 @@ def row_actions(d, actions, by=''):
                     if r.get('borrow_done'):
                         _sc.uncommit_borrow([r])
                         _sc.commit_borrow(d, [r], by=by)
+                    edits.append(dict(r))
+        elif act == 'fix':
+            for r in alloc['rows']:
+                if _key(r) == k:
+                    _fix_row(d, r, a, items, by)
                     edits.append(dict(r))
     n_cut = _unmatch(alloc, d, cut, items) if cut else 0
     _cm = dict(alloc.get('_cut') or {})
@@ -448,6 +633,7 @@ def view(d):
             'via': str(r.get('via') or ''), 'via_label': VIA_LABEL.get(str(r.get('via') or ''), str(r.get('via') or '')),
             'memo': str(r.get('memo') or ''), 'stock_owner': str(r.get('stock_owner') or r.get('loan_owner') or ''),
             'edited': bool(r.get('_edited')), 'flag': flag.get(k, ''), 'ok': k in ok,
+            'pack': max(1, int(r.get('pack') or 1)), 'split_qty': max(1, int(r.get('split_qty') or 1)),
         })
     out_rows.sort(key=lambda x: (x['flag'] == '' or x['ok'], x['name'], x['order_no']))
     users = {}
@@ -495,6 +681,7 @@ def view(d):
                                'price': int(x.get('단가') or 0), 'qty': int(x.get('영수증수량') or 1)}
                               for x in alloc.get('unmatched_receipt') or []],
         'money': money_flow(items, alloc, d),
+        'receipt_opts': _receipt_opts(items, rows),
         'paid_invoices': paid,
         'late_dispatch': [{'username': u, 'name': names.get(u, u), 'order_no': o} for u, o in late],
         'undecided': len(undecided),
