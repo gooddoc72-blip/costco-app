@@ -23,13 +23,16 @@ export default function DispatchSearchPage() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const seq = useRef(0);
+  // 🚚 건별 내역 표 안 필터 — 업체(판매자)별 · 발송일별 (불러온 건 안에서 거른다)
+  const [rowName, setRowName] = useState('');
+  const [rowDay, setRowDay] = useState('');
 
   const run = async (q2 = q, u2 = user, f2 = from, t2 = to, k2 = kind) => {
     const me = ++seq.current;            // 늦게 온 앞 검색 결과가 새 결과를 덮지 않게
     setLoading(true); setErr('');
     try {
       const r = await dsearch(q2.trim(), f2, t2, u2, k2);
-      if (me === seq.current) setRes(r);
+      if (me === seq.current) { setRes(r); setRowName(''); setRowDay(''); }
     } catch (e: any) {
       if (me === seq.current) setErr(e.message || String(e));
     } finally {
@@ -123,11 +126,32 @@ export default function DispatchSearchPage() {
                 </table>
               </Box>)}
 
-            {res.rows.length > 0 && (
+            {res.rows.length > 0 && (() => {
+              const cnt = (k: (r: DsResult['rows'][number]) => string) => {
+                const m = new Map<string, number>();
+                res.rows.forEach(r => { const v = k(r); if (v) m.set(v, (m.get(v) || 0) + 1); });
+                return m;
+              };
+              const byName = cnt(r => r.name), byDay = cnt(r => (r.dispatched_at || '').slice(0, 10));
+              const rows = res.rows.filter(r => (!rowName || r.name === rowName) && (!rowDay || (r.dispatched_at || '').slice(0, 10) === rowDay));
+              const qty = rows.reduce((s, r) => s + (r.qty || 0), 0);
+              return (
               <Box title={`🚚 건별 내역${res.total > res.rows.length ? ` (최근 ${res.rows.length}건만 표시)` : ''}`}>
+                <div className="px-3 py-2 flex flex-wrap gap-2 items-center text-sm border-b bg-gray-50">
+                  <select value={rowName} onChange={e => setRowName(e.target.value)} className="border rounded-lg px-2 py-1.5 bg-white">
+                    <option value="">전체 업체 ({res.rows.length})</option>
+                    {Array.from(byName).sort((a, b) => a[0].localeCompare(b[0])).map(([n, c]) => <option key={n} value={n}>{n} ({c})</option>)}
+                  </select>
+                  <select value={rowDay} onChange={e => setRowDay(e.target.value)} className="border rounded-lg px-2 py-1.5 bg-white">
+                    <option value="">전체 발송일</option>
+                    {Array.from(byDay).sort((a, b) => b[0].localeCompare(a[0])).map(([d, c]) => <option key={d} value={d}>{d} ({c})</option>)}
+                  </select>
+                  {(rowName || rowDay) && <button onClick={() => { setRowName(''); setRowDay(''); }} className="border rounded-full px-3 py-1 text-xs bg-white">✕ 필터 해제</button>}
+                  <span className="text-xs text-gray-600">{num(rows.length)}건 · 수량 {num(qty)}개</span>
+                </div>
                 <table className="w-full text-sm">
                   <Head cols={['상품', '발송일', '어디서 나갔나', '판매자', '수량', '수취인', '송장', '주문번호']} />
-                  <tbody>{res.rows.map((r, i) => (
+                  <tbody>{rows.map((r, i) => (
                     <tr key={i} className="border-t">
                       <td className="px-3 py-1.5 min-w-[180px]">{r.product_name}
                         {r.option_info && <div className="text-xs text-gray-500">{r.option_info}</div>}</td>
@@ -147,7 +171,8 @@ export default function DispatchSearchPage() {
                       <td className="px-2 whitespace-nowrap text-right text-xs">{r.order_no}</td>
                     </tr>))}</tbody>
                 </table>
-              </Box>)}
+              </Box>);
+            })()}
             <p className="text-xs text-gray-500">발송일은 송장 등록·발송 파일로 남은 기록 기준입니다. 코스트코 온라인몰 직배송은
               나오지 않습니다. 나눠 보낸 주문의 수량은 한 번만 셉니다.
               ‘당일 영수증’은 발송일과 정산에 적힌 영수증 날짜가 같은 건입니다(영수증 날짜를 따로 적지 않은 정산은 정산일을 씁니다).</p>
