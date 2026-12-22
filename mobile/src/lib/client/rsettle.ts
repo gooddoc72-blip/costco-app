@@ -181,3 +181,13 @@ export function downloadCsv(name: string, rows: Record<string, unknown>[]) {
   a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv' }));
   a.download = name; a.click(); URL.revokeObjectURL(a.href);
 }
+
+// ── ↩️ 반품요청 ──
+export interface RtRow { id: number; settle_date: string; costco_no: string; product_name: string; qty: number;
+  unit_price: number; amount: number; reason: string; status: string; status_label: string; older: boolean }
+export interface RtView { rows: RtRow[]; older: RtRow[] }
+export const rret = {
+  list: (d: string) => call<RtView>('GET', `${B}/day/${d}/returns`),
+  done: (d: string, ids: number[]) => call<RtView & { done: number }>('POST', `${B}/day/${d}/returns/done`, { ids }),
+  cancel: (d: string, ids: number[]) => call<RtView & { removed: number }>('POST', `${B}/day/${d}/returns/cancel`, { ids }),
+};

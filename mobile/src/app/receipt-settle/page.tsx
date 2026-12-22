@@ -20,6 +20,7 @@ import AssignPanel from '@/components/rsettle/AssignPanel';
 import ReceiptPanel from '@/components/rsettle/ReceiptPanel';
 import DispatchPanel from '@/components/rsettle/DispatchPanel';
 import CoveragePanel from '@/components/rsettle/CoveragePanel';
+import ReturnPanel from '@/components/rsettle/ReturnPanel';
 
 type Act = '' | 'ok' | 'stock' | 'cut';
 interface Pending { act?: Act; qty?: number; amount?: number; memo?: string }
@@ -222,6 +223,8 @@ export default function ReceiptSettlePage() {
               onDone={(nv, t) => { setV(nv); setPend({}); setErr(''); setMsg(t); }} />
             <AssignPanel v={v} day={day} busy={busy} setBusy={setBusy} onErr={setErr}
               onDone={(nv, t) => { setV(nv); setPend({}); setErr(''); setMsg(t); }} />
+            <ReturnPanel day={day} ver={v} busy={busy} setBusy={setBusy} onErr={setErr}
+              onCancelled={async t => { setMsg(t); await load(day); }} />
 
             <details open={!!v.undecided || nPend > 0} className="bg-white rounded-xl shadow-sm">
               <summary className="px-3 py-2 cursor-pointer text-sm font-bold">

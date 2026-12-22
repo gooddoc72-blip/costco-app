@@ -453,3 +453,28 @@ def online_unmark(d: str, req: OnlineUnmarkReq, admin: dict = Depends(require_ad
 @router.post("/dispatch/move")
 def disp_move(req: MoveReq, admin: dict = Depends(require_admin)):
     return _dop(_dops.move_dates, req.username, req.order_nos, req.to_date, req.from_date)
+
+
+# ── ↩️ 반품요청 (rsettle_extra_ops) ─────────────────────────────
+import rsettle_extra_ops as _xops
+
+
+class IdsReq(BaseModel):
+    ids: list[int]
+
+
+@router.get("/day/{d}/returns")
+def ret_list(d: str, admin: dict = Depends(require_admin)):
+    return _dop(_xops.returns, d)
+
+
+@router.post("/day/{d}/returns/done")
+def ret_done(d: str, req: IdsReq, admin: dict = Depends(require_admin)):
+    r = _dop(_xops.returns_done, req.ids, by=admin['username'])
+    return {**r, **_dop(_xops.returns, d)}
+
+
+@router.post("/day/{d}/returns/cancel")
+def ret_cancel(d: str, req: IdsReq, admin: dict = Depends(require_admin)):
+    r = _dop(_xops.returns_cancel, d, req.ids)
+    return {**r, **_dop(_xops.returns, d)}
