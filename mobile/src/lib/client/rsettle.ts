@@ -63,7 +63,16 @@ export interface ReceiptRow {
 export interface ParseJob { running: boolean; lines: string[]; error: string; started: string;
   result: { rows: ReceiptRow[]; fails: { file: string; error: string }[];
             /** 읽은 사진 영수증 키 'date|time|total|txn|승인|회원' — 따로 올린 영수증끼리 같은지 가린다 */
-            receipts?: string[] } | null }
+            receipts?: string[];
+            /** 사람이 볼 알림 — snap: 자동 교정 · discount: 품목에 못 붙인 할인 · info: 회전·보정 등 */
+            notes?: ReceiptNote[] } | null }
+export interface ReceiptNote { kind: 'snap' | 'discount' | 'info'; file: string; text: string }
+export interface PriceRow { costco_no: string; name: string; prev: number; price: number; result: string }
+export interface ReceiptSaved {
+  count: number; new: number; updated: number; removed: number; priced: number; price_skip: number;
+  filled: number; fill_date: string; dates: string[];
+  price_rows?: PriceRow[]; price_skips?: { name: string; why: string }[];
+}
 export interface ReceiptCheck {
   count: number; dropped: number; filled: number; fill_date: string; dates: string[]; qty: number; amount: number;
   outliers: { name: string; qty: number; unit_price: number; amount: number; why: string }[];
@@ -92,12 +101,12 @@ export const rsettle = {
     call<RsView & { result: { mode: string; count: number; amount: number; skipped?: number; failed?: string[]; dupe?: { name: string; owner: string; have: number }[] } }>(
       'POST', `${B}/day/${d}/assign`, { mode, username, picks, bill_stock }),
   receipt: (d: string) => call<{ rows: ReceiptRow[] }>('GET', `${B}/day/${d}/receipt`),
+  receiptDates: () => call<{ dates: { date: string; count: number }[] }>('GET', `${B}/receipt/dates`),
   parseStart: (files: { name: string; content_b64: string }[], fresh = false) => call<{ job: string }>('POST', `${B}/receipt/parse`, { files, fresh }),
   parseStatus: (job: string) => call<ParseJob>('GET', `${B}/receipt/parse/${job}`),
   receiptCheck: (d: string, rows: ReceiptRow[]) => call<ReceiptCheck>('POST', `${B}/day/${d}/receipt/check`, { rows }),
   receiptSave: (d: string, rows: ReceiptRow[]) =>
-    call<{ count: number; new: number; updated: number; removed: number; priced: number; price_skip: number; filled: number; fill_date: string; dates: string[] }>(
-      'POST', `${B}/day/${d}/receipt/save`, { rows }),
+    call<ReceiptSaved>('POST', `${B}/day/${d}/receipt/save`, { rows }),
   manualMatch: (d: string, picks: { username: string; order_no: string; costco_no: string; qty: number; amount?: number }[]) =>
     call<RsView & { result: { added: number; amount: number } }>('POST', `${B}/day/${d}/manual-match`, { picks }),
   adminAdd: (d: string, x: { username: string; costco_no?: string; name?: string; qty: number; amount?: number; memo?: string }) =>

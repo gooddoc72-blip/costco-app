@@ -1186,7 +1186,7 @@ def parse_files(files, log=None, fresh=False):
     같은 품목이 두 번 들어가지 않게 — 화면과 같은 merge_receipt_lines).
     """
     from auto_settle import _as_file, _PDF, _IMG
-    items, fails, photos, sigs = [], [], [], []
+    items, fails, photos, sigs, notes = [], [], [], [], []
     files = list(files or [])
     for i, (name, data) in enumerate(files, 1):
         ext = '.' + name.rpartition('.')[2].lower()
@@ -1199,7 +1199,7 @@ def parse_files(files, log=None, fresh=False):
             continue
         if log:
             log(f'{i}/{len(files)} {name} 읽는 중')
-        got, fl = _rs.parse_receipt_uploads([f], [], None, use_cache=not fresh)
+        got, fl = _rs.parse_receipt_uploads([f], [], None, use_cache=not fresh, notes_out=notes)
         items += got
         fails += fl
     if photos:
@@ -1207,7 +1207,8 @@ def parse_files(files, log=None, fresh=False):
             log(f'사진 {len(photos)}장 동시에 읽는 중' + (' (저장해 둔 결과 안 씀)' if fresh else ''))
         import time as _t
         _t0 = _t.time()
-        got, fl = _rs.parse_receipt_uploads([], photos, None, use_cache=not fresh, sigs_out=sigs)
+        got, fl = _rs.parse_receipt_uploads([], photos, None, use_cache=not fresh, sigs_out=sigs,
+                                            notes_out=notes)
         items += got
         fails += fl
         if log:
@@ -1216,7 +1217,13 @@ def parse_files(files, log=None, fresh=False):
     # receipts: 이번에 읽은 사진 영수증 키 'date|time|total|txn|승인|회원' — 화면이 따로 올린
     # 영수증끼리 같은 것인지 가린다(같은 시각·같은 금액 요거트 영수증 2장이 하나로 덮어써지던 것, 11/12)
     return {'rows': _to_rows(merged), 'fails': [{'file': a, 'error': b} for a, b in fails],
-            'receipts': sigs}
+            'receipts': sigs, 'notes': notes}
+
+
+def receipt_dates(limit=30):
+    """영수증이 저장된 최근 날짜들 — 지난 영수증을 불러와 확인·수정할 때. [{date, count}]"""
+    from db import receipt_dates_with_items
+    return [{'date': str(a), 'count': int(b)} for a, b in (receipt_dates_with_items(limit=int(limit)) or [])]
 
 
 def saved_receipt(d):
@@ -1280,6 +1287,12 @@ def save_receipt(d, rows, by=''):
         save_work(d, w, by)
     return {'count': len(items), 'new': s, 'updated': u, 'removed': rm, 'priced': pn,
             'price_skip': len(detail.get('skip') or []), 'filled': filled, 'fill_date': fill,
+            # 품목별 가격DB 결과 — '반영 N종' 숫자만으로는 저장됐는지 확인할 수 없다
+            # (같은 값이면 가격 이력에도 안 남아 안 된 것처럼 보인다)
+            'price_rows': [{'costco_no': str(x.get('상품번호') or ''), 'name': str(x.get('상품명') or ''),
+                            'prev': int(x.get('이전가') or 0), 'price': int(x.get('저장가') or 0),
+                            'result': str(x.get('결과') or '')} for x in (detail.get('rows') or [])],
+            'price_skips': [{'name': str(a), 'why': str(b)} for a, b in (detail.get('skip') or [])],
             'dates': sorted({x['receipt_date'] for x in items})}
 
 

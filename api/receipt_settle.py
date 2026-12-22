@@ -112,6 +112,12 @@ class ReceiptReq(BaseModel):
     rows: list[ReceiptRow]
 
 
+@router.get("/receipt/dates")
+def receipt_dates(admin: dict = Depends(require_admin)):
+    """영수증이 저장된 최근 30개 날짜 — 지난 영수증 불러오기."""
+    return {'dates': svc.receipt_dates(30)}
+
+
 @router.get("/day/{d}/receipt")
 def receipt_get(d: str, admin: dict = Depends(require_admin)):
     """그 날짜에 저장된 영수증 줄 — 다시 열어 고치거나 확인할 때."""

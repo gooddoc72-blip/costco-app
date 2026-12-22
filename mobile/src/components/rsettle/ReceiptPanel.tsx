@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { fileToB64, ReceiptCheck, ReceiptRow, rsettle } from '@/lib/client/rsettle';
+import { fileToB64, ReceiptCheck, ReceiptNote, ReceiptRow, ReceiptSaved, rsettle } from '@/lib/client/rsettle';
 import { num } from '@/lib/fmt';
 
 const blank = (d: string): ReceiptRow => ({ receipt_date: d, costco_no: '', name: '', qty: 1, list_price: 0, discount: 0, unit_price: 0 });
@@ -69,8 +69,12 @@ function subRows(base: ReceiptRow[], part: ReceiptRow[]) {
   return out;
 }
 
-export default function ReceiptPanel({ day, count, onSaved, onErr }: {
+const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/** onDay: 정산 날짜를 바꾼다 — '📅 맞추기'(영수증 날짜 ≠ 정산 날짜). 표는 그대로 둔다. */
+export default function ReceiptPanel({ day, count, onSaved, onErr, onDay }: {
   day: string; count: number; onSaved: (msg: string) => void; onErr: (m: string) => void;
+  onDay?: (d: string) => void;
 }) {
   const [open, setOpen] = useState(count === 0);
   const [rows, setRows] = useState<ReceiptRow[] | null>(null);
@@ -89,13 +93,28 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
   // 저장된 영수증에 이미 다 있는 품목을 또 읽어 더했을 때 — 되돌릴 수 있게 그 판독을 들고 있는다
   const [overlap, setOverlap] = useState<ReceiptRow[] | null>(null);
   const [askDel, setAskDel] = useState(false);
+  const [notes, setNotes] = useState<ReceiptNote[]>([]);
+  const [priced, setPriced] = useState<ReceiptSaved | null>(null);
+  const [dates, setDates] = useState<{ date: string; count: number }[] | null>(null);
+  // '📅 맞추기'로 옮긴 날짜 — 날짜가 바뀌어도 표(저장 안 한 판독값)를 비우지 않는다
+  const keep = useRef('');
 
-  useEffect(() => { setRows(null); setUnsaved(false); setChk(null); setAsk(false); setFails([]); setLines([]); setOpen(count === 0); reads.current = []; setOverlap(null); setAskDel(false); }, [day, count]);
+  useEffect(() => {
+    if (keep.current && keep.current === day) return;
+    keep.current = '';
+    setRows(null); setUnsaved(false); setChk(null); setAsk(false); setFails([]); setLines([]); setOpen(count === 0); reads.current = []; setOverlap(null); setAskDel(false);
+    setNotes([]); setPriced(null);
+  }, [day, count]);
+  // 지난 영수증 날짜 목록 — 펼칠 때 한 번 읽는다
+  useEffect(() => {
+    if (!open || dates) return;
+    rsettle.receiptDates().then(r => setDates(r.dates)).catch(() => setDates([]));
+  }, [open, dates]);
 
   // 🧹 표만 비운다(DB는 그대로) — 판독을 처음부터 다시 할 때
   const clearTable = () => {
     setRows(null); setUnsaved(false); setChk(null); setAsk(false); setFails([]); setLines([]);
-    reads.current = []; setOverlap(null);
+    reads.current = []; setOverlap(null); setNotes([]); keep.current = '';
     setNote({ ok: true, text: '🧹 표를 비웠습니다 — 저장된 영수증은 그대로입니다.' });
   };
 
@@ -111,13 +130,19 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
     } catch (e: any) { fail('영수증 삭제 실패: ' + (e.message || e)); }
     finally { setBusy(false); }
   };
-  useEffect(() => { setNote(null); }, [day]);
+  useEffect(() => { if (keep.current !== day) setNote(null); }, [day]);
   useEffect(() => { if (note) noteRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [note]);
   const fail = (t: string) => { setNote({ ok: false, text: t }); onErr(t); };
 
-  const loadSaved = async () => {
-    setBusy(true);
-    try { const r = await rsettle.receipt(day); setRows(r.rows.length ? r.rows : [blank(day)]); setUnsaved(false); setChk(null); setAsk(false); reads.current = []; setOverlap(null); }
+  // src: 다른 날짜 영수증을 불러올 때(지난 30일) — 그 날짜로 정산하려면 아래 '📅 맞추기'
+  const loadSaved = async (src?: string) => {
+    const d = src || day;
+    setBusy(true); setNotes([]); setPriced(null);
+    try {
+      const r = await rsettle.receipt(d);
+      setRows(r.rows.length ? r.rows : [blank(d)]); setUnsaved(false); setChk(null); setAsk(false); reads.current = []; setOverlap(null);
+      if (src && src !== day) setNote({ ok: true, text: `📂 ${src} 영수증 ${r.rows.length}품목을 불러왔습니다.` });
+    }
     catch (e: any) { fail(e.message || String(e)); }
     finally { setBusy(false); }
   };
@@ -131,7 +156,7 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
 
   const upload = async (fl: File[] | null) => {
     if (!fl?.length) return;
-    setBusy(true); setLines([]); setFails([]); setNote(null); setOverlap(null);
+    setBusy(true); setLines([]); setFails([]); setNote(null); setOverlap(null); setPriced(null);
     try {
       const fkeys = Array.from(fl).map(f => `${f.name}|${f.size}`);
       const files = await Promise.all(Array.from(fl).map(async f => ({ name: f.name, content_b64: await fileToB64(f) })));
@@ -144,6 +169,7 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
         if (s.error) throw new Error(s.error);
         const got = s.result?.rows || [];
         setFails(s.result?.fails || []);
+        setNotes(s.result?.notes || []);
         // 다른 영수증이면 표에 있는 것과 합친다(같은 상품·같은 날짜는 수량을 더한다).
         // 같은 영수증을 다시 읽은 것(같은 파일이거나 품목·수량이 똑같음)이면 앞 판독을 빼고
         // 새 값으로 바꾼다 — 판독을 두 번 해서 수량이 두 배가 되던 것(10/28).
@@ -225,7 +251,7 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
     setAsk(false); setBusy(true); setNote(null);
     try {
       const r = await rsettle.receiptSave(day, rows);
-      setUnsaved(false); setChk(null);
+      setUnsaved(false); setChk(null); setPriced(r); keep.current = '';
       const t = `💾 영수증 ${r.count}종 저장 (${r.dates.join(', ')}) — 신규 ${r.new} · 갱신 ${r.updated} · 가격DB 반영 ${r.priced}`
         + (r.removed ? ` · 🧹 이번에 없는 옛 품목 ${r.removed}줄 지움` : '')
         + (r.filled ? ` · 📅 날짜 없는 ${r.filled}줄은 ${r.fill_date}로` : '') + ' — 이제 다시 매칭하세요.';
@@ -235,7 +261,15 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
     finally { setBusy(false); }
   };
 
-  const tot = (rows || []).reduce((s, r) => s + r.unit_price * r.qty, 0);
+  const ok = (rows || []).filter(r => r.costco_no && r.unit_price);
+  const tot = ok.reduce((s, r) => s + r.unit_price * r.qty, 0);
+  const tQty = ok.reduce((s, r) => s + r.qty, 0);
+  const tList = ok.reduce((s, r) => s + (r.list_price || r.unit_price) * r.qty, 0);
+  const tDisc = ok.reduce((s, r) => s + (r.discount || 0), 0);
+  // 표의 영수증 날짜 ≠ 정산 날짜 — 이대로 정산하면 엉뚱한 날짜로 청구되고 영수증 날짜 쪽은 통째로 배정 대기에 남는다
+  const rDates = Array.from(new Set(ok.map(r => r.receipt_date).filter(isDate))).sort();
+  const offDay = rDates.length > 0 && !rDates.includes(day);
+  const snaps = notes.filter(n => n.kind === 'snap');
   return (
     <section className="bg-white rounded-xl shadow-sm border">
       <button onClick={() => setOpen(!open)} className="w-full px-3 py-2 flex items-center gap-2 text-left">
@@ -247,6 +281,27 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
         <div ref={noteRef} className={clsx('mx-3 mb-2 p-2 rounded text-xs whitespace-pre-wrap', note.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700')}>
           {note.ok ? '' : '❌ '}{note.text}
         </div>)}
+      {priced && (!!priced.price_rows?.length || !!priced.price_skips?.length) && (() => {
+        const pr = priced.price_rows || [], sk = priced.price_skips || [];
+        const c = (t: string) => pr.filter(x => x.result === t).length;
+        return (
+          <details open={sk.length > 0} className="mx-3 mb-2 text-xs border rounded">
+            <summary className="px-2 py-1 cursor-pointer font-semibold">💰 가격DB 반영 결과 — 신규 {c('신규 등록')} · 변경 {c('가격 변경')} · 동일 {c('동일(확인)')}{sk.length ? ` · 건너뜀 ${sk.length}` : ''}</summary>
+            <div className="px-2 pb-2 space-y-1">
+              {!!pr.length && (
+                <div className="overflow-x-auto max-h-64 overflow-y-auto"><table className="w-full">
+                  <thead className="bg-gray-50 text-gray-500"><tr><th className="p-1 text-left">번호</th><th className="p-1 text-left">상품명</th>
+                    <th className="p-1 text-right">이전가</th><th className="p-1 text-right">저장가</th><th className="p-1 text-left">결과</th></tr></thead>
+                  <tbody>{pr.map((x, i) => (
+                    <tr key={i} className="border-t"><td className="p-1 font-mono">{x.costco_no}</td><td className="p-1">{x.name}</td>
+                      <td className="p-1 text-right">{x.prev ? num(x.prev) : '-'}</td><td className="p-1 text-right">{num(x.price)}</td>
+                      <td className={clsx('p-1', x.result === '가격 변경' && 'text-orange-700 font-semibold', x.result === '신규 등록' && 'text-blue-700')}>{x.result}</td></tr>))}</tbody>
+                </table></div>)}
+              <div className="text-gray-500"><b>동일(확인)</b>은 이미 같은 값이 들어 있어 바꿀 게 없었다는 뜻입니다 — 저장은 정상입니다. 가격 이력에는 값이 바뀐 것만 남습니다.</div>
+              {!!sk.length && <div className="p-1 rounded bg-orange-50 text-orange-800">가격DB에 넣지 못한 품목 — {sk.slice(0, 8).map(x => `${x.name}(${x.why})`).join(' · ')}<br />상품번호를 못 읽은 품목은 표에서 번호를 채운 뒤 다시 저장하면 가격이 들어갑니다.</div>}
+            </div>
+          </details>);
+      })()}
       {open && (
         <div className="px-3 pb-3 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -264,7 +319,13 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
               📄 PDF
               <input type="file" multiple accept=".pdf,application/pdf" className="hidden" onChange={pick} />
             </label>
-            <button onClick={loadSaved} disabled={busy} className="px-3 py-2 rounded-lg border text-sm disabled:opacity-50">📂 저장된 영수증 불러오기</button>
+            <button onClick={() => loadSaved()} disabled={busy} className="px-3 py-2 rounded-lg border text-sm disabled:opacity-50">📂 저장된 영수증 불러오기</button>
+            {!!dates?.length && (
+              <select value="" disabled={busy} onChange={e => e.target.value && loadSaved(e.target.value)}
+                className="px-2 py-2 rounded-lg border text-sm bg-white disabled:opacity-50" title="최근 30개 날짜 중 영수증이 저장된 날">
+                <option value="">📅 다른 날 영수증…</option>
+                {dates.map(x => <option key={x.date} value={x.date}>{x.date} ({x.count}종){x.date === day ? ' · 이 날짜' : ''}</option>)}
+              </select>)}
             {rows && <button onClick={() => { setRows(rs => [...(rs || []), blank(day)]); setUnsaved(true); }} className="px-3 py-2 rounded-lg border text-sm">➕ 줄 추가</button>}
             {rows && <button onClick={() => { fresh.current = true; fileRef.current?.click(); }} disabled={busy} className="px-3 py-2 rounded-lg border border-amber-400 text-amber-800 text-sm disabled:opacity-50">🔄 다시 판독 (표 비우고 읽기)</button>}
             {rows && <button onClick={clearTable} disabled={busy} className="px-3 py-2 rounded-lg border text-sm disabled:opacity-50">🧹 표 비우기</button>}
@@ -282,6 +343,15 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
           <div className="text-[11px] text-gray-500">읽은 값은 표에만 채워지고 <b>💾 저장 전에는 DB에 들어가지 않습니다.</b> 하루 영수증이 여러 장이면 <b>한 번에 같이</b> 올리세요 — 저장은 그 날짜를 통째로 교체합니다.</div>
           {busy && !!lines.length && <div className="text-xs text-gray-600">⏳ {lines[lines.length - 1]}</div>}
           {fails.map((f, i) => <div key={i} className="text-xs text-orange-700">⚠️ {f.file} — {f.error}. 표에 직접 넣을 수 있습니다.</div>)}
+          {notes.filter(n => n.kind === 'discount').map((n, i) => (
+            <div key={'d' + i} className="p-2 rounded bg-orange-50 text-orange-800 text-xs">⚠️ {n.file ? `${n.file} — ` : ''}{n.text}</div>))}
+          {notes.filter(n => n.kind === 'info').map((n, i) => (
+            <div key={'i' + i} className="text-[11px] text-gray-500">🔍 {n.file ? `${n.file} — ` : ''}{n.text}</div>))}
+          {!!snaps.length && (
+            <details className="text-xs border rounded">
+              <summary className="px-2 py-1 cursor-pointer">🔧 자동 교정 {snaps.length}건 — 이미 산 적 있는 상품 목록으로 번호·이름 오독을 바로잡음</summary>
+              <div className="px-2 pb-2 space-y-0.5 text-gray-600">{snaps.map((n, i) => <div key={i}>· {n.text}</div>)}</div>
+            </details>)}
           {overlap && (
             <div className="p-2 rounded bg-amber-50 text-amber-900 text-xs space-y-1">
               <div>⚠️ 방금 읽은 {overlap.length}품목이 표에 <b>이미 같은 수량 이상</b> 있어 수량을 더했습니다. 이미 올린 영수증을 다시 읽은 거라면 되돌리세요.</div>
@@ -315,7 +385,19 @@ export default function ReceiptPanel({ day, count, onSaved, onErr }: {
                     </tr>))}</tbody>
                 </table>
               </div>
-              <div className="text-xs text-gray-600">{rows.filter(r => r.costco_no && r.unit_price).length}종 · {num(tot)}원 — <b>실단가</b>(쿠폰 할인을 뺀 실제 낸 단가)로 청구하고, <b>정가</b>는 가격DB에 들어갑니다. 번호·실단가가 없는 회색 줄은 저장되지 않습니다.</div>
+              <div className="text-sm">🧾 <b>{ok.length}종 · 총수량 {tQty}개</b> · 정가 {num(tList)}원
+                {tDisc ? <> − 할인 <b>{num(tDisc)}원</b></> : null} = 실지불 <b>{num(tot)}원</b></div>
+              <div className="text-xs text-gray-600"><b>실단가</b>(쿠폰 할인을 뺀 실제 낸 단가)로 청구하고, <b>정가</b>는 가격DB에 들어갑니다. 번호·실단가가 없는 회색 줄은 저장되지 않습니다.
+                {tDisc ? ' 영수증의 쿠폰합계와 이 할인액이 같아야, 총수량은 영수증의 총 판매 상품 수와 같아야 맞게 읽은 것입니다.' : ''}</div>
+              {offDay && (
+                <div className="p-2 rounded border-2 border-red-400 bg-red-50 text-xs text-red-800 space-y-2">
+                  <div>🚫 <b>정산 날짜({day})가 영수증 날짜({rDates.join(', ')})와 다릅니다.</b><br />
+                    이대로 저장·정산하면 이 영수증 물건이 엉뚱한 날짜 주문에 붙고, 영수증 날짜 쪽은 통째로 배정 대기에 남습니다.
+                    일부러 다른 날 주문에 붙이는 게 아니면 맞추세요 (표는 그대로 남습니다).</div>
+                  {onDay && <div className="flex flex-wrap gap-2">{rDates.slice(0, 4).map(d => (
+                    <button key={d} disabled={busy} onClick={() => { keep.current = d; setNote({ ok: true, text: `📅 정산 날짜를 ${d}로 맞췄습니다.` }); onDay(d); }}
+                      className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold disabled:opacity-40">📅 {d}로 맞추기</button>))}</div>}
+                </div>)}
               {chk && (
                 <div className={clsx('p-2 rounded text-xs space-y-1', chk.outliers.length ? 'bg-red-50 text-red-800' : 'bg-green-50 text-green-800')}>
                   <div>저장할 {chk.count}종 · 총수량 {chk.qty} · {num(chk.amount)}원 · 날짜 {chk.dates.join(', ')}

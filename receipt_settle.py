@@ -2074,12 +2074,14 @@ def same_receipt_sig(a, b):
     return not _ids_differ(a[3:], b[3:])
 
 
-def parse_receipt_uploads(pdfs, photos, settings, use_cache=True, sigs_out=None):
+def parse_receipt_uploads(pdfs, photos, settings, use_cache=True, sigs_out=None, notes_out=None):
     """PDF·사진 → 영수증 줄 목록. 반환: (items, fails)
 
     관리자 화면과 같은 판독 경로다. 글자 없는 스캔 PDF는 그림으로 바꿔 AI로 읽는다.
     sigs_out(list)을 주면 사진마다 읽은 영수증 키(receipt_signature)를 담아 준다 —
     /m 화면이 따로 올린 사진끼리 '같은 영수증'인지 가릴 때 쓴다.
+    notes_out(list)을 주면 사람이 볼 알림을 담는다 — {'kind': 'snap'|'discount'|'info', 'file', 'text'}
+    (자동 교정 기록, 품목에 못 붙인 할인, 사진 회전·보정 등. 관리자 화면과 같은 내용)
     """
     from services import parse_costco_receipt_pdf, render_pdf_to_images
     import ai_service as _ais
@@ -2088,8 +2090,31 @@ def parse_receipt_uploads(pdfs, photos, settings, use_cache=True, sigs_out=None)
     _ak, _gk = _ais.get_ai_keys(settings)
     items, fails = [], []
 
-    def _from_ai(data):
+    def _note(kind, fname, text):
+        if notes_out is not None:
+            notes_out.append({'kind': kind, 'file': fname, 'text': text})
+
+    def _from_ai(data, fname=''):
         _rd = data.get('purchase_date', '') or ''
+        # 영수증 할인 합계를 읽었는데 품목별 할인 합이 그보다 작으면 — 어느 품목 할인인지 못 가른 것.
+        # 그대로 두면 할인 전 가격으로 청구된다.
+        _da = _int(data.get('discount_amount'))
+        _di = sum(_int(x.get('할인')) for x in (data.get('items') or []))
+        if _da and _da > _di:
+            _note('discount', fname, f"할인 {_da:,}원을 읽었지만 어느 품목 것인지 가르지 못했습니다"
+                                     f"(품목별 합계 {_di:,}원) — 표의 할인 칸에 직접 넣으세요. "
+                                     "안 넣으면 할인 전 가격으로 청구됩니다.")
+        _inf = []
+        if data.get('_cached'):
+            _inf.append('저장해 둔 판독 결과(같은 사진)')
+        if data.get('_rotated'):
+            _inf.append(f"사진이 기울어/뒤집혀 {data['_rotated']}° 돌려 다시 읽음")
+        if data.get('_tiled'):
+            _inf.append('세로로 잘라 다시 읽음')
+        if data.get('_repaired'):
+            _inf.append(f"단가 {data['_repaired']}줄 보정")
+        if _inf:
+            _note('info', fname, ' · '.join(_inf))
         for _it in (data.get('items') or []):
             if not _s(_it.get('상품명')):
                 continue
@@ -2117,7 +2142,7 @@ def parse_receipt_uploads(pdfs, photos, settings, use_cache=True, sigs_out=None)
         for _ib, _mt in _imgs:
             _d, _de = _ais.parse_receipt_photo(_ak, _ib, _mt, gemini_key=_gk)
             if _d and not _de:
-                _from_ai(_d)
+                _from_ai(_d, f.name)
                 if not _d.get('_verified', True):
                     fails.append((f.name, "금액·수량 자가검증 불일치 — 표에서 값을 확인하세요"))
 
@@ -2148,12 +2173,14 @@ def parse_receipt_uploads(pdfs, photos, settings, use_cache=True, sigs_out=None)
                 _sigs.append(_sig)
                 if sigs_out is not None:
                     sigs_out.append('|'.join(map(str, _sig)))
-            _from_ai(_d)
+            _from_ai(_d, _pf.name)
             if not _d.get('_verified', True):
                 fails.append((_pf.name, "금액·수량 자가검증 불일치 — 표에서 값을 확인하세요"))
 
     try:
         items, _snap = snap_items_to_catalog(items)
+        for _l in (_snap or []):
+            _note('snap', '', str(_l))
     except Exception:
         pass                                   # 번호 교정은 덤 — 실패해도 읽은 값은 살린다
     # 같은 상품이 두 줄로 찍히는 일이 흔하다 — 관리자 화면과 같은 규칙으로 합친다

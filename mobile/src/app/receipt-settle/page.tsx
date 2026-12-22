@@ -176,7 +176,7 @@ export default function ReceiptSettlePage() {
           onChanged={async t => { setErr(''); await doMatch(t); }} />}
         {day && v && <DispatchPanel day={day} names={v.names} onErr={setErr}
           onSaved={async t => { setErr(''); await doMatch(t); }} />}
-        {day && v && <ReceiptPanel day={day} count={v.receipt_count} onErr={setErr}
+        {day && v && <ReceiptPanel day={day} count={v.receipt_count} onErr={setErr} onDay={setDay}
           onSaved={async t => { setErr(''); await doMatch(t); }} />}
         {v?.receipt_changed && (
           <Warn tone="red">🧾 매칭한 뒤 영수증이 바뀌었습니다({v.receipt_changed.slice(5, 16)}) — <b>다시 매칭</b>해야 새 영수증이 반영됩니다.</Warn>)}
