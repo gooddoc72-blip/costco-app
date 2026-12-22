@@ -140,3 +140,44 @@ export function fileToB64(f: File): Promise<string> {
     r.readAsDataURL(f);
   });
 }
+
+// ── ① 발송 현황 (rsettle_dispatch_ops) ──
+export interface DcRow { username: string; name: string; orders: number; dispatched: number; pending: number; online_dropped: number }
+export interface DcOnline { username: string; name: string; order_no: string; recipient: string; product_name: string;
+  qty: number; unit_price: number; amount: number; memo: string; in_work: boolean }
+export interface DcView { date: string; rows: DcRow[]; self_users: { username: string; name: string }[];
+  include_self: boolean; early: boolean; online: DcOnline[] }
+export interface DcPending { order_no: string; recipient: string; product_name: string; qty: number;
+  costco_no: string; product_no: string; online_price: number; store_price: number }
+export interface DcSent { order_no: string; recipient: string; product_name: string; qty: number;
+  tracking_no: string; courier: string; platform: string }
+
+export const dcov = {
+  view: (d: string) => call<DcView>('GET', `${B}/day/${d}/dispatch`),
+  pending: (d: string, u: string) =>
+    call<{ rows: DcPending[]; online_dropped: number }>('GET', `${B}/day/${d}/dispatch/pending?username=${encodeURIComponent(u)}`),
+  sent: (d: string, u: string) => call<{ rows: DcSent[] }>('GET', `${B}/day/${d}/dispatch/sent?username=${encodeURIComponent(u)}`),
+  dates: (u: string) => call<{ dates: string[] }>('GET', `${B}/dispatch-dates?username=${encodeURIComponent(u)}`),
+  includeSelf: (d: string, on: boolean) => call<{ include_self: boolean }>('POST', `${B}/day/${d}/include-self`, { on }),
+  pull: (d: string, usernames: string[]) =>
+    call<{ saved: number; not_shipped: number; parts: string[] }>('POST', `${B}/day/${d}/dispatch/pull`, { usernames }),
+  mark: (d: string, username: string, orders: { order_no: string; recipient?: string; product_name?: string; tracking_no?: string }[]) =>
+    call<{ saved: number }>('POST', `${B}/day/${d}/dispatch/mark`, { username, orders }),
+  onlineMark: (d: string, username: string, picks: { order_no: string; qty: number; unit_price: number; memo?: string }[]) =>
+    call<{ saved: number; amount: number; in_work: boolean }>('POST', `${B}/day/${d}/online/mark`, { username, picks }),
+  onlineUnmark: (d: string, items: { username: string; order_no: string }[]) =>
+    call<{ removed: number }>('POST', `${B}/day/${d}/online/unmark`, { items }),
+  move: (username: string, order_nos: string[], from_date: string, to_date: string) =>
+    call<{ moved: number; merged: number }>('POST', `${B}/dispatch/move`, { username, order_nos, from_date, to_date }),
+};
+
+/** 표 → CSV 내려받기(엑셀에서 한글이 깨지지 않게 BOM) */
+export function downloadCsv(name: string, rows: Record<string, unknown>[]) {
+  if (!rows.length) return;
+  const cols = Object.keys(rows[0]);
+  const esc = (v: unknown) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const txt = '\ufeff' + [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv' }));
+  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}

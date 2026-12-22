@@ -343,3 +343,113 @@ def finalize(d: str, req: FinalizeReq, admin: dict = Depends(require_admin)):
         return svc.finalize(ds, by=admin['username'], replace=req.replace)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── ① 발송 현황 (rsettle_dispatch_ops) ─────────────────────────
+import rsettle_dispatch_ops as _dops
+
+
+def _dop(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class OnOffReq(BaseModel):
+    on: bool
+
+
+class UsersReq(BaseModel):
+    usernames: list[str] = []
+
+
+class DoneOrder(BaseModel):
+    order_no: str
+    recipient: str = ''
+    product_name: str = ''
+    tracking_no: str = ''
+
+
+class MarkDoneReq(BaseModel):
+    username: str
+    orders: list[DoneOrder]
+
+
+class OnlinePick(BaseModel):
+    order_no: str
+    qty: int = 1
+    unit_price: int = 0
+    memo: str = ''
+
+
+class OnlineMarkReq(BaseModel):
+    username: str
+    picks: list[OnlinePick]
+
+
+class OnlineKey(BaseModel):
+    username: str
+    order_no: str
+
+
+class OnlineUnmarkReq(BaseModel):
+    items: list[OnlineKey]
+
+
+class MoveReq(BaseModel):
+    username: str
+    order_nos: list[str]
+    from_date: str
+    to_date: str
+
+
+@router.get("/day/{d}/dispatch")
+def disp_overview(d: str, admin: dict = Depends(require_admin)):
+    return _dop(_dops.overview, d)
+
+
+@router.get("/day/{d}/dispatch/pending")
+def disp_pending(d: str, username: str = Query(...), admin: dict = Depends(require_admin)):
+    return _dop(_dops.pending, username, d)
+
+
+@router.get("/day/{d}/dispatch/sent")
+def disp_sent(d: str, username: str = Query(...), admin: dict = Depends(require_admin)):
+    return {'rows': _dop(_dops.dispatched, username, d)}
+
+
+@router.get("/dispatch-dates")
+def disp_dates(username: str = Query(...), admin: dict = Depends(require_admin)):
+    return {'dates': _dop(_dops.dispatch_dates, username)}
+
+
+@router.post("/day/{d}/include-self")
+def disp_include_self(d: str, req: OnOffReq, admin: dict = Depends(require_admin)):
+    return _dop(_dops.set_include_self, d, req.on)
+
+
+@router.post("/day/{d}/dispatch/pull")
+def disp_pull(d: str, req: UsersReq, admin: dict = Depends(require_admin)):
+    return _dop(_dops.pull_naver, d, req.usernames)
+
+
+@router.post("/day/{d}/dispatch/mark")
+def disp_mark(d: str, req: MarkDoneReq, admin: dict = Depends(require_admin)):
+    return _dop(_dops.mark_dispatched, req.username, d, [_dump(o) for o in req.orders])
+
+
+@router.post("/day/{d}/online/mark")
+def online_mark(d: str, req: OnlineMarkReq, admin: dict = Depends(require_admin)):
+    return _dop(_dops.online_mark, req.username, d, [_dump(p) for p in req.picks],
+                by=admin['username'])
+
+
+@router.post("/day/{d}/online/unmark")
+def online_unmark(d: str, req: OnlineUnmarkReq, admin: dict = Depends(require_admin)):
+    return _dop(_dops.online_unmark, d, [_dump(x) for x in req.items], by=admin['username'])
+
+
+@router.post("/dispatch/move")
+def disp_move(req: MoveReq, admin: dict = Depends(require_admin)):
+    return _dop(_dops.move_dates, req.username, req.order_nos, req.to_date, req.from_date)

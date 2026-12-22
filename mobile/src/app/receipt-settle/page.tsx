@@ -19,6 +19,7 @@ import UnmatchedPanel from '@/components/rsettle/UnmatchedPanel';
 import AssignPanel from '@/components/rsettle/AssignPanel';
 import ReceiptPanel from '@/components/rsettle/ReceiptPanel';
 import DispatchPanel from '@/components/rsettle/DispatchPanel';
+import CoveragePanel from '@/components/rsettle/CoveragePanel';
 
 type Act = '' | 'ok' | 'stock' | 'cut';
 interface Pending { act?: Act; qty?: number; amount?: number; memo?: string }
@@ -157,6 +158,8 @@ export default function ReceiptSettlePage() {
         {err && <div className="bg-red-50 text-red-700 p-3 rounded-lg text-sm whitespace-pre-wrap">❌ {err}</div>}
         {msg && <div className="bg-green-50 text-green-800 p-3 rounded-lg text-sm">{msg}</div>}
 
+        {day && v && <CoveragePanel day={day} onErr={setErr}
+          onChanged={async t => { setErr(''); await doMatch(t); }} />}
         {day && v && <DispatchPanel day={day} names={v.names} onErr={setErr}
           onSaved={async t => { setErr(''); await doMatch(t); }} />}
         {day && v && <ReceiptPanel day={day} count={v.receipt_count} onErr={setErr}
