@@ -22,6 +22,8 @@ import DispatchPanel from '@/components/rsettle/DispatchPanel';
 import CoveragePanel from '@/components/rsettle/CoveragePanel';
 import ReturnPanel from '@/components/rsettle/ReturnPanel';
 import MatchExtraPanel from '@/components/rsettle/MatchExtraPanel';
+import FinalizePanel from '@/components/rsettle/FinalizePanel';
+import { FzPreview } from '@/lib/client/rsettle';
 
 type Act = '' | 'ok' | 'stock' | 'cut';
 /** 기계가 추측해 붙인 근거 — '추측으로 붙은 것만' 거르기 */
@@ -117,16 +119,17 @@ export default function ReceiptSettlePage() {
     finally { setBusy(false); }
   };
 
-  const doFinalize = async () => {
+  const doFinalize = async (replace = false, fp: FzPreview | null = null) => {
     if (!v) return;
     const paid = v.paid_invoices || [];
     const t = `${(v.users || []).filter(u => u.count).length}명 · ${num(v.total || 0)}원을 확정합니다.`
+      + (replace ? `\n\n♻️ 통째 교체 — 이번 배치에 없는 기존 품목${fp?.gone.length ? ` ${fp.gone.length}건 · ${num(fp.gone_amount)}원` : ''}이 청구에서 빠집니다.` : '')
       + (paid.length ? `\n\n⚠️ 이미 입금완료된 청구서가 있습니다 — ${paid.map(p => p.name).join(', ')}.\n품목은 들어가지만 청구액은 늘지 않습니다.` : '')
       + ((v.unmatched_orders || []).length ? `\n\n⚠️ 처리 안 한 발송건 ${v.unmatched_orders!.length}건은 이번 청구에서 빠집니다.` : '');
     if (!window.confirm(t)) return;
     setBusy(true); setErr(''); setMsg('');
     try {
-      const r = await rsettle.finalize(day, false);
+      const r = await rsettle.finalize(day, replace);
       setMsg(`✅ 정산 완료 — 품목 ${r.saved}건 · ${r.users}명 · ${num(r.total)}원`
         + (r.dropped ? ` · ⚠️ 단가 없는 ${r.dropped}건 제외` : '')
         + (r.learned ? ` · 🧠 번호 학습 ${r.learned}건` : '')
@@ -369,15 +372,8 @@ export default function ReceiptSettlePage() {
               </details>)}
 
             {/* ④ 확정 */}
-            <section className="bg-white rounded-xl shadow-sm p-3 space-y-2 sticky bottom-2 border">
-              <button onClick={doFinalize} disabled={busy || !!v.undecided || !rows.length || nPend > 0}
-                className="w-full py-3 rounded-lg bg-primary text-white font-bold disabled:opacity-40">
-                ✅ ④ 확정 ({(v.users || []).filter(u => u.count).length}명 · {num(v.total || 0)}원)
-              </button>
-              {(!!v.undecided || nPend > 0) && <div className="text-xs text-gray-500">
-                {nPend > 0 ? '저장하지 않은 변경이 있습니다 — 먼저 💾 저장하세요. ' : ''}
-                {v.undecided ? `영수증보다 많이 나간 주문 ${v.undecided}건을 정해야 켜집니다.` : ''}</div>}
-            </section>
+            <FinalizePanel v={v} day={day} busy={busy} nPend={nPend} onErr={setErr}
+              onFinalize={(rep, fp) => doFinalize(rep, fp)} />
           </>
         )}
       </main>

@@ -200,3 +200,14 @@ export const rret = {
   done: (d: string, ids: number[]) => call<RtView & { done: number }>('POST', `${B}/day/${d}/returns/done`, { ids }),
   cancel: (d: string, ids: number[]) => call<RtView & { removed: number }>('POST', `${B}/day/${d}/returns/cancel`, { ids }),
 };
+
+// ── ④ 확정 미리보기 ──
+export interface FzPreview {
+  users: { username: string; name: string; goods: number; ship_count: number; online: number; unhandled: number }[];
+  total: number; gone: { username: string; name: string; order_no: string; product_name: string; amount: number }[];
+  gone_amount: number; already: { count: number; amount: number };
+  open_days: { date: string; rows: number; amount: number; unmatched: number; updated_at: string; updated_by: string }[];
+}
+export const rfz = {
+  preview: (d: string) => call<FzPreview>('GET', `${B}/day/${d}/finalize/preview`),
+};

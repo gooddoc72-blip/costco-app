@@ -519,3 +519,8 @@ def admin_add(d: str, req: AdminAddReq, admin: dict = Depends(require_admin)):
     r = _dop(svc.admin_add, ds, req.username, req.costco_no, req.name, req.qty, req.amount, req.memo,
              by=admin['username'])
     return {'result': r, **svc.view(ds)}
+
+
+@router.get("/day/{d}/finalize/preview")
+def finalize_preview(d: str, admin: dict = Depends(require_admin)):
+    return _dop(_xops.finalize_preview, d)
