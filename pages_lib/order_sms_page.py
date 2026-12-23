@@ -7,7 +7,7 @@ import streamlit as st
 from notice_texts import KINDS, bad_fields, get_texts, preview, save_texts, text_bytes
 
 DOWNLOAD_URL = "https://github.com/gooddoc72-blip/costco-app/releases/download/order-sms/OrderSMS.exe"
-ANDROID_APP_URL = "https://github.com/capcom6/android-sms-gateway/releases"
+ANDROID_APP_URL = "https://github.com/capcom6/android-sms-gateway/releases/download/v1.80.1/app-release.apk"
 
 
 def _render_texts(username):
@@ -82,7 +82,7 @@ def _render_app():
 """)
     with st.expander("📱 안드로이드 연결 방법"):
         st.markdown(f"""
-1. 폰에서 [SMS Gateway for Android 배포 페이지]({ANDROID_APP_URL})를 열어 `app-release.apk`를 설치하고 문자 권한을 허용합니다.
+1. 폰 브라우저에서 [SMS Gateway 앱 받기]({ANDROID_APP_URL})를 눌러 받은 파일을 설치하고 문자 권한을 허용합니다. 출처를 알 수 없는 앱 설치를 묻으면 허용합니다.
 2. 앱에서 **Local Server**를 켜고 시작 버튼을 누릅니다.
 3. 폰을 PC와 같은 Wi-Fi에 연결합니다.
 4. 프로그램의 **설정**에 앱에 표시된 **비밀번호**만 입력하고 **저장하고 연결 확인**을 누릅니다. **폰 주소는 비워 두면 자동으로 찾습니다.** 사용자 이름은 `sms` 그대로 둡니다.
