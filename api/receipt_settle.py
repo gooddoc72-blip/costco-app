@@ -46,6 +46,7 @@ class RowAction(BaseModel):
     costco_no: str | None = None       # fix — 그날 영수증 품목 번호로 바꾸기
     unit_price: int | None = None      # fix — 실단가(팩)
     save_pack: bool = False            # fix — 묶음을 상품DB에도 저장
+    to_receipt: bool = False           # fix — 재고 출고 줄을 그날 영수증으로 산 것으로 바꾸기
 
 
 class RowsReq(BaseModel):

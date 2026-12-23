@@ -332,8 +332,26 @@ def _fix_row(d, r, a, items, by=''):
     (실단가 ÷ 소분) × 수량 × 묶음으로 다시 계산한다. 번호는 그날 영수증 품목 중에서만
     (아니면 영수증 남은 수량 대조가 깨진다) — 지금 붙은 번호는 그대로 둘 수 있다.
     save_pack이면 그 사용자 상품DB 묶음 배수에 저장해 다음 주문부터 자동 적용.
+
+    to_receipt: 재고 출고(via=stock·빌려 출고)로 붙은 줄을 **그날 영수증으로 산 것**으로 바꾼다.
+      실제 재고가 없는데 '본인 재고'로 잡혀 영수증 품목이 배정 대기에 남던 것(12/22 김재호 MERCI).
+      번호는 그날 영수증 품목이어야 하고, 보유자·빌려 출고 처리를 지운 뒤 영수증 실단가로 다시 계산한다.
+      ⚠️ 발송 때 이미 차감된 재고 기록(inventory_moves)은 되돌리지 않는다 — 결과의 _stock_moved로 알린다.
     """
     opts = {o['costco_no']: o for o in _receipt_opts(items)}
+    to_rcpt = bool(a.get('to_receipt'))
+    if to_rcpt:
+        if str(r.get('via') or '') not in ('stock',):
+            raise ValueError('재고 출고로 붙은 줄만 영수증으로 바꿀 수 있습니다.')
+        c0 = _rs._norm(a.get('costco_no')) if a.get('costco_no') is not None else str(r.get('costco_no') or '')
+        if c0 not in opts:
+            raise ValueError(f"그날 영수증에 {c0 or '(번호 없음)'} 품목이 없습니다 — 코스트코번호를 영수증 품목으로 고르세요.")
+        if r.get('borrow_done'):
+            _sc.uncommit_borrow([r])
+        r.update({'via': 'receipt-fix', 'stock_owner': '', 'loan_owner': '', 'borrow_done': False, 'cost_basis': ''})
+        if a.get('unit_price') is None:
+            a = dict(a, unit_price=opts[c0]['price'])
+        a = dict(a, costco_no=c0)
     old_c = str(r.get('costco_no') or '')
     old_u = int(r.get('unit_price') or 0)
     old_q, old_pk = int(r.get('qty') or 1), max(1, int(r.get('pack') or 1))
@@ -346,7 +364,7 @@ def _fix_row(d, r, a, items, by=''):
     if c != old_c and u == old_u and c in opts:
         u = opts[c]['price']
     split = max(1, int(r.get('split_qty') or 1))
-    changed = (q, pk, c, u) != (old_q, old_pk, old_c, old_u)
+    changed = (q, pk, c, u) != (old_q, old_pk, old_c, old_u) or to_rcpt
     if a.get('amount') is not None:
         amt = max(0, int(a['amount']))
     elif changed:
@@ -359,6 +377,8 @@ def _fix_row(d, r, a, items, by=''):
         r['memo'] = f"관리자 수정 → {opts[c]['name'][:20]}"
     if pk != old_pk:
         r['memo'] = f"묶음 {pk}팩/주문 (관리자 수정)"
+    if to_rcpt:
+        r['memo'] = '재고 출고 → 그날 영수증으로 (관리자)'
     if a.get('memo') is not None:
         r['memo'] = str(a['memo'])
     if a.get('save_pack'):
@@ -373,7 +393,7 @@ def _fix_row(d, r, a, items, by=''):
         except Exception:
             pass
     # 이미 처리한 빌려 출고 — 바뀐 수량·금액으로 다시 처리(청구·차감·적립)
-    if r.get('borrow_done'):
+    if r.get('borrow_done') and not to_rcpt:
         _sc.uncommit_borrow([r])
         _sc.commit_borrow(d, [r], by=by)
 
@@ -598,6 +618,7 @@ VIA_LABEL = {
     'order': '주문 코스트코번호', 'shopping': '장보기 목록', 'shopping-name': '장보기 상품명',
     'number': '제품DB 번호', 'name': '상품명 유사', 'stock': '재고 출고', 'online': '온라인몰',
     'manual': '직접 입력(영수증 없음)', 'memo': '배정 청구', 'ai': 'AI 매칭',
+    'receipt-fix': '재고→영수증(관리자)',
 }
 
 

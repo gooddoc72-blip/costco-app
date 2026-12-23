@@ -25,7 +25,9 @@ import MatchExtraPanel from '@/components/rsettle/MatchExtraPanel';
 import FinalizePanel from '@/components/rsettle/FinalizePanel';
 import { FzPreview } from '@/lib/client/rsettle';
 
-type Act = '' | 'ok' | 'stock' | 'cut';
+type Act = '' | 'ok' | 'stock' | 'cut' | 'receipt';
+/** 그날 영수증으로 산 물건이 아닌 출고 — 배치 상세에서 따로 보여 준다(재고·온라인몰) */
+const NOT_RECEIPT = new Set(['stock', 'online']);
 /** 기계가 추측해 붙인 근거 — '추측으로 붙은 것만' 거르기 */
 const GUESS = new Set(['ai', 'name', 'shopping-name', 'stock']);
 interface Pending { act?: Act; qty?: number; amount?: number; memo?: string; pack?: number; cno?: string; unit?: number; savePack?: boolean }
@@ -99,6 +101,12 @@ export default function ReceiptSettlePage() {
     for (const r of rows) {
       const p = pend[k(r)];
       if (!p) continue;
+      // 🧾 재고 출고 → 그날 영수증으로: 'fix' + to_receipt (고친 번호·실단가·금액도 같이)
+      if (p.act === 'receipt') {
+        acts.push({ username: r.username, order_no: r.order_no, action: 'fix', to_receipt: true, qty: p.qty, amount: p.amount, memo: p.memo,
+          pack: p.pack, costco_no: p.cno, unit_price: p.unit });
+        continue;
+      }
       // 묶음·번호·실단가를 고쳤으면 'fix'(청구액을 안 적으면 서버가 다시 계산), 아니면 종전 'edit'
       if (p.pack !== undefined || p.cno !== undefined || p.unit !== undefined || p.savePack)
         acts.push({ username: r.username, order_no: r.order_no, action: 'fix', qty: p.qty, amount: p.amount, memo: p.memo,
@@ -272,6 +280,7 @@ export default function ReceiptSettlePage() {
             <section className="bg-white rounded-xl shadow-sm">
               <div className="px-3 py-2 border-b flex flex-wrap items-center gap-3">
                 <span className="font-bold text-sm">🔍 배치 상세 ({shown.length}/{rows.length})</span>
+                <span className="text-xs text-gray-500">🧾 영수증 {shown.filter(r => !NOT_RECEIPT.has(r.via)).length} · 📦 영수증에 없는 출고 {shown.filter(r => NOT_RECEIPT.has(r.via)).length}</span>
                 <label className="text-xs flex items-center gap-1">
                   <input type="checkbox" checked={onlyFlag} onChange={e => setOnlyFlag(e.target.checked)} /> 확인 필요만
                 </label>
@@ -284,6 +293,14 @@ export default function ReceiptSettlePage() {
                 <button onClick={save} disabled={!nPend || busy}
                   className="text-sm px-3 py-1.5 rounded-lg bg-primary text-white font-bold disabled:opacity-40">💾 변경 {nPend}건 저장</button>
               </div>
+              {[{ key: 'r', title: '🧾 그날 영수증으로 산 것', list: shown.filter(r => !NOT_RECEIPT.has(r.via)) },
+                { key: 'x', title: '📦 영수증에 없는 출고 — 재고·온라인몰', list: shown.filter(r => NOT_RECEIPT.has(r.via)) }]
+                .filter(g => g.list.length).map(g => (
+              <div key={g.key} className={clsx(g.key === 'x' && 'border-t-4 border-orange-300')}>
+                <div className={clsx('px-3 py-1.5 text-xs font-bold', g.key === 'x' ? 'bg-orange-50 text-orange-800' : 'bg-gray-50 text-gray-700')}>
+                  {g.title} {g.list.length}건 · {num(g.list.reduce((s, r) => s + r.amount, 0))}원
+                  {g.key === 'x' && <span className="font-normal"> — 실제 재고가 없는데 재고로 잡혔으면 처리에서 <b>🧾 그날 영수증으로</b>를 고르세요(영수증 실단가로 다시 계산, 보유자 지움). 금액·번호도 직접 고칠 수 있습니다.</span>}
+                </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-gray-50 text-gray-500"><tr>
@@ -295,7 +312,7 @@ export default function ReceiptSettlePage() {
                     <th className="p-2 text-right">정가</th><th className="p-2 text-right" title="팩(영수증 1줄) 단가 — 고치면 청구액을 다시 계산">실단가</th>
                     <th className="p-2 text-right">청구액</th><th className="p-2 text-left">근거</th><th className="p-2 text-left">메모</th>
                   </tr></thead>
-                  <tbody>{shown.map(r => {
+                  <tbody>{g.list.map(r => {
                     const p = pend[k(r)] || {};
                     return (
                       <tr key={k(r)} className={clsx('border-t align-top', r.flag && !r.ok && 'bg-yellow-50', Object.keys(p).length && 'bg-blue-50')}>
@@ -304,6 +321,7 @@ export default function ReceiptSettlePage() {
                             className="border rounded px-1 py-1 bg-white">
                             <option value="">— 그대로 —</option>
                             {r.flag && <option value="ok">✅ 영수증가로 청구</option>}
+                            {r.via === 'stock' && <option value="receipt" disabled={!(v.receipt_opts || []).some(o => o.costco_no === (p.cno ?? r.costco_no))}>🧾 그날 영수증으로 (재고 아님)</option>}
                             <option value="stock">📦 재고에서 나감</option>
                             <option value="cut">✂️ 끊기(이번 청구 제외)</option>
                           </select>
@@ -344,9 +362,11 @@ export default function ReceiptSettlePage() {
                   })}</tbody>
                 </table>
               </div>
+              </div>))}
               <div className="px-3 py-2 text-[11px] text-gray-500">
                 묶음·코스트코번호·실단가를 고치고 청구액을 그대로 두면 (실단가 ÷ 소분) × 수량 × 묶음으로 다시 계산합니다(청구액을 적으면 그 값).<br />
-                ✅ 영수증가로 청구 = 그날 산 물건이 맞다 · 📦 재고에서 나감 = 누군가의 재고에서 나갔다(영수증에 없는 발송건으로 옮겨 보유자를 정함) · ✂️ 끊기 = 이번 청구에서 뺌.
+                🧾 그날 영수증으로 = 재고 출고로 잡혔지만 실제로는 그날 산 물건(그날 영수증에 그 번호가 있어야 고를 수 있습니다 — 없으면 코스트코번호를 먼저 영수증 품목으로) ·
+                ✅ 영수증가로 청구 = '영수증보다 많이 나감' 경고만 확인 처리(근거는 그대로) · 📦 재고에서 나감 = 누군가의 재고에서 나갔다(영수증에 없는 발송건으로 옮겨 보유자를 정함) · ✂️ 끊기 = 이번 청구에서 뺌.
                 고친 값은 다시 매칭해도 유지됩니다.
               </div>
             </section>

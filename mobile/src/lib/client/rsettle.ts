@@ -81,6 +81,8 @@ export interface RowAction {
   username: string; order_no: string; action: 'ok' | 'unok' | 'stock' | 'cut' | 'edit' | 'fix';
   qty?: number; amount?: number; memo?: string;
   pack?: number; costco_no?: string; unit_price?: number; save_pack?: boolean;
+  /** fix — 재고 출고 줄을 그날 영수증으로 산 것으로 바꾸기 */
+  to_receipt?: boolean;
 }
 export interface FinalizeRes {
   saved: number; applied: number; users: number; total: number; dropped: number; learned: number;
