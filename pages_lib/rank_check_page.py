@@ -828,6 +828,42 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                "올립니다. **PC가 켜져 있고 크롬이 열려 있을 때만** 수집되며, 절전·종료 "
                "중에는 수집되지 않습니다. (서버 자동 체크는 네이버 IP 제한으로 중단)")
 
+    # ⏰ 자동 측정 예약 — 여기서 저장하면 크롬 확장이 받아 가 그 시각에 잰다(12/27, rank_schedule)
+    try:
+        import rank_schedule as _rsch
+        _sch = _rsch.get_schedule(USERNAME)
+        with st.expander(f"⏰ 자동 측정 예약 — "
+                         f"{('매일 ' + _sch['time']) if _sch['enabled'] else '꺼짐'}",
+                         expanded=not _sch['enabled']):
+            st.caption("정한 시각에 **이 PC의 크롬 확장(코코비즈 순위추적)** 이 순위를 재서 올립니다. "
+                       "크롬이 켜져 있고 코코비즈·네이버에 로그인돼 있어야 합니다. 그 시각에 크롬이 "
+                       "꺼져 있었으면 다음에 켤 때 한 번 돌고, 그날 이미 쟀으면 건너뜁니다. "
+                       "확장 **0.21 이상**이 필요합니다.")
+            _sc1, _sc2, _sc3 = st.columns([1.2, 1, 1])
+            _s_on = _sc1.checkbox("매일 자동 측정", value=bool(_sch['enabled']), key="rk_sched_on")
+            _s_time = _sc2.time_input("실행 시각",
+                                      value=datetime.strptime(_sch['time'], '%H:%M').time(),
+                                      step=600, key="rk_sched_time")
+            _s_pg = _sc3.number_input("확인할 페이지 수", min_value=1, max_value=20,
+                                      value=int(_sch['max_page'] or 10), step=1, key="rk_sched_pg",
+                                      help="1페이지 = 40위. 10이면 400위까지. 많을수록 오래 걸립니다.")
+            if st.button("💾 자동 측정 예약 저장", key="rk_sched_save", type="primary"):
+                try:
+                    _rsch.set_schedule(USERNAME, _s_on, _s_time.strftime('%H:%M'), _s_pg)
+                    st.session_state['_rk_sched_msg'] = ("✅ 저장했습니다. 이 PC 크롬의 확장이 곧 받아 갑니다 "
+                                                         "(다른 PC는 30분 안에).")
+                    st.rerun()
+                except ValueError as _e:
+                    st.error(f"❌ {_e}")
+            _smsg = st.session_state.pop('_rk_sched_msg', None)
+            if _smsg:
+                st.success(_smsg)
+            _lv, _txt = _rsch.describe(USERNAME)
+            {'ok': st.info, 'wait': st.warning, 'warn': st.warning}.get(_lv, st.caption)(
+                ("🧩 " if _lv != 'none' else "") + _txt)
+    except Exception as _e:
+        st.caption(f"자동 측정 예약을 불러오지 못했습니다: {_e}")
+
     from db_core import DATA_DIR
 
     def _last_collect(_u):

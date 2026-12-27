@@ -280,6 +280,23 @@ document.addEventListener("click", (ev) => {
   run(btn, log);
 }, true);   // 캡처 단계 — Streamlit 핸들러보다 먼저 받는다
 
+// 순위체크 화면의 [💾 자동 측정 예약 저장] — 막지 않는다(서버에 저장돼야 하므로).
+// 저장이 끝날 즈음 확장이 새 예약을 바로 받아 가게 한다(기다리면 30분 안에 받아 간다).
+document.addEventListener("click", (ev) => {
+  const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+  if (!btn || (btn.textContent || "").indexOf("자동 측정 예약 저장") < 0) return;
+  setTimeout(() => {
+    try { chrome.runtime.sendMessage({ type: "syncSchedule", force: true, sid: pageSid() }); } catch (e) {}
+  }, 3000);
+}, true);
+
+// 코코비즈 화면을 열면 예약을 한 번 맞춘다(확장 쪽에서 2분에 한 번으로 줄인다).
+if (window === window.top) {
+  setTimeout(() => {
+    try { chrome.runtime.sendMessage({ type: "syncSchedule", sid: pageSid() }); } catch (e) {}
+  }, 1500);
+}
+
 // Streamlit 은 화면을 자주 다시 그린다. 패널이 사라지면 다시 붙인다.
 // 저장된 접힘 상태를 먼저 읽고 나서 그린다(펼쳤다 접히는 깜빡임 방지).
 chrome.storage.local.get(STATE_KEY).then(got => {

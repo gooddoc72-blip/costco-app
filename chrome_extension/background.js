@@ -17,6 +17,7 @@ const DEFAULTS = {
   autoEnabled: false,   // 매일 자동 측정
   autoTime: "09:00",
   lastRunDate: "",      // 하루 두 번 도는 것을 막는다
+  serverSchedAt: "",    // 마지막으로 맞춘 코코비즈 예약의 updated_at (12/27)
   pageGapMs: 1800,      // 페이지 사이 간격 (공개 권장치 1~3초)
   kwGapMs: 3000,        // 키워드 사이 간격
   loadTimeoutMs: 25000
@@ -574,7 +575,64 @@ chrome.alarms.onAlarm.addListener(async (a) => {
     pushLine("자동 측정 오류: " + e.message);
   } finally {
     STATE.running = false;
+    reportSchedule().catch(() => {});
   }
+});
+
+// ── 코코비즈 화면에서 정한 예약 받아 오기 (12/27) ───────────────────
+//
+// 예약 시각을 코코비즈 순위체크 화면에서 정하면 서버(/api/ranks/schedule)에 저장된다.
+// 여기서 30분마다·크롬을 켤 때·코코비즈 화면을 열 때 받아 와 위 예약(dailyRank)을 맞추고,
+// 맞춘 결과를 다시 알린다(화면에 '확장에 반영됨'으로 보인다).
+// 팝업에서 직접 바꾼 값은 서버 예약이 새로 바뀌기 전까지 그대로 둔다(updated_at 비교).
+const SYNC_ALARM = "schedSync";
+let _lastSync = 0;
+
+function fmtTs(ms) {
+  if (!ms) return "";
+  const d = new Date(ms), p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+export async function reportSchedule() {
+  const cfg = await getConfig();
+  const a = cfg.autoEnabled ? await chrome.alarms.get(ALARM) : null;
+  const body = {
+    ext_version: chrome.runtime.getManifest().version,
+    enabled: !!cfg.autoEnabled, time: cfg.autoTime || "", max_page: cfg.maxPage || 10,
+    next_run: a ? fmtTs(a.scheduledTime) : "", last_run_date: cfg.lastRunDate || "",
+    applied_at: cfg.serverSchedAt || ""
+  };
+  await cocobiz(cfg, "/api/ranks/schedule/status", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+}
+
+export async function syncSchedule(force) {
+  if (!force && Date.now() - _lastSync < 2 * 60 * 1000) return { ok: true, skipped: true };
+  _lastSync = Date.now();
+  const cfg = await getConfig();
+  const s = await cocobiz(cfg, "/api/ranks/schedule");
+  let changed = false;
+  if (s && s.updated_at && s.updated_at !== cfg.serverSchedAt) {
+    await scheduleDaily(!!s.enabled, s.time || "09:00", s.max_page || 10);
+    await setConfig({ serverSchedAt: s.updated_at });
+    changed = true;
+  }
+  await reportSchedule();
+  return { ok: true, changed, info: await nextRunInfo() };
+}
+
+function ensureSyncAlarm() {
+  chrome.alarms.get(SYNC_ALARM).then(a => {
+    if (!a) chrome.alarms.create(SYNC_ALARM, { delayInMinutes: 1, periodInMinutes: 30 });
+  }).catch(() => {});
+}
+ensureSyncAlarm();
+chrome.runtime.onStartup.addListener(() => { ensureSyncAlarm(); syncSchedule(true).catch(() => {}); });
+chrome.runtime.onInstalled.addListener(() => { ensureSyncAlarm(); syncSchedule(true).catch(() => {}); });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === SYNC_ALARM) syncSchedule(true).catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -601,9 +659,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .catch(e => sendResponse({ ok: false, error: e.message }));
     return true;
   }
+  if (msg && msg.type === "syncSchedule") {
+    if (msg.sid) { _pageSid = String(msg.sid).trim(); _goodSid = null; }
+    syncSchedule(!!msg.force)
+      .then(r => sendResponse(r))
+      .catch(e => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
   if (msg && msg.type === "setDaily") {
     scheduleDaily(msg.enabled, msg.time, msg.maxPage)
-      .then(info => sendResponse({ ok: true, info }))
+      .then(info => { reportSchedule().catch(() => {}); sendResponse({ ok: true, info }); })
       .catch(e => sendResponse({ ok: false, error: e.message }));
     return true;
   }
@@ -636,7 +701,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // 그래서 시작만 알리고 바로 응답한다. 진행 상황은 log 메시지와
     // status 조회로 전달한다.
     withTabCleanup(() => runAll(msg.maxPage || 10, pushLine))
-      .then(() => { setConfig({ lastRunDate: todayStr() }); })
+      .then(() => setConfig({ lastRunDate: todayStr() }))
+      .then(() => reportSchedule().catch(() => {}))
       .catch(e => { pushLine("오류: " + e.message); })
       .finally(() => { STATE.running = false; pushLine("__DONE__"); });
     sendResponse({ ok: true, started: true });

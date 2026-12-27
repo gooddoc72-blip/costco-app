@@ -400,3 +400,8 @@ app.include_router(_dsearch_router)
 # ── 고객 안내 문자 대상 조회·상태 확인(PC 문자 발송기) ──
 from api.customer_notice import router as _notice_router  # noqa: E402
 app.include_router(_notice_router)
+
+
+# ── 순위 자동 측정 예약(코코비즈 화면에서 정하고 크롬 확장이 받아 간다) ──
+from api.rank_schedule import router as _rsched_router  # noqa: E402
+app.include_router(_rsched_router)
