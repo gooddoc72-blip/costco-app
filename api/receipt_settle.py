@@ -452,6 +452,17 @@ def disp_mark(d: str, req: MarkDoneReq, admin: dict = Depends(require_admin)):
     return _dop(_dops.mark_dispatched, req.username, d, [_dump(o) for o in req.orders])
 
 
+class UnmarkReq(BaseModel):
+    username: str
+    order_nos: list
+
+
+@router.post("/day/{d}/dispatch/unmark")
+def disp_unmark(d: str, req: UnmarkReq, admin: dict = Depends(require_admin)):
+    """잘못 들어간 발송 기록 빼기(실제로 안 나간 주문) — 그 발송이 뺀 재고도 되돌린다."""
+    return _dop(_dops.unmark_dispatched, req.username, d, [str(o) for o in req.order_nos])
+
+
 @router.post("/day/{d}/online/mark")
 def online_mark(d: str, req: OnlineMarkReq, admin: dict = Depends(require_admin)):
     return _dop(_dops.online_mark, req.username, d, [_dump(p) for p in req.picks],

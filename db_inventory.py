@@ -749,6 +749,34 @@ def revert_sale(order_no: str) -> int:
     return n
 
 
+def revert_dispatch_moves(order_nos: list) -> int:
+    """발송 기록을 지울 때 — 그 발송이 만든 재고 차감만 되돌린다.
+
+    영수증 정산 차감(platform='settle')과 이미 돈이 오간 타인재고 차감(SETTLED)은 남긴다.
+    반환: 되돌린 차감 건수
+    """
+    onos = [str(o).strip() for o in (order_nos or []) if str(o or '').strip()]
+    if not onos:
+        return 0
+    conn = _conn()
+    _ensure_tables(conn)
+    n = 0
+    try:
+        for o in onos:
+            moves = conn.execute(
+                "SELECT * FROM inventory_moves WHERE order_no=? AND COALESCE(platform,'')<>'settle' "
+                "AND COALESCE(settle_status,'')<>'SETTLED'", (o,)).fetchall()
+            for m in moves:
+                conn.execute("UPDATE inventory_lots SET qty_left=qty_left+? WHERE id=?",
+                             (int(m['qty'] or 0), int(m['lot_id'])))
+                conn.execute("DELETE FROM inventory_moves WHERE id=?", (int(m['id']),))
+                n += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return n
+
+
 def revert_settle_moves(order_nos: list) -> int:
     """영수증 정산('📦 재고 출고')이 만든 차감만 되돌린다 — platform='settle'.
 

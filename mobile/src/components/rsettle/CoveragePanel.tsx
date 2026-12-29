@@ -111,7 +111,7 @@ export default function CoveragePanel({ day, onChanged, onErr }: {
         </div>
 
         {sel?.mode === 'pending' && <PendingBox key={sel.u + day} day={day} u={sel.u} name={nm(sel.u)} busy={busy} run={run} onErr={onErr} />}
-        {sel?.mode === 'sent' && <SentBox key={sel.u + day} day={day} u={sel.u} name={nm(sel.u)} onErr={onErr} />}
+        {sel?.mode === 'sent' && <SentBox key={sel.u + day} day={day} u={sel.u} name={nm(sel.u)} onErr={onErr} onChanged={onChanged} />}
 
         {!!v.online.length && <OnlineBox v={v} day={day} busy={busy} run={run} />}
         <MoveBox day={day} users={v.rows.map(r => ({ username: r.username, name: r.name }))} busy={busy} run={run} onErr={onErr} />
@@ -223,9 +223,26 @@ function PendingBox({ day, u, name, busy, run, onErr }: {
   );
 }
 
-function SentBox({ day, u, name, onErr }: { day: string; u: string; name: string; onErr: (m: string) => void }) {
+function SentBox({ day, u, name, onErr, onChanged }: {
+  day: string; u: string; name: string; onErr: (m: string) => void; onChanged: (msg: string) => Promise<void> | void;
+}) {
   const [rows, setRows] = useState<DcSent[] | null>(null);
-  useEffect(() => { dcov.sent(day, u).then(r => setRows(r.rows)).catch(e => onErr(e.message || String(e))); }, [day, u, onErr]);
+  const [rm, setRm] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => { dcov.sent(day, u).then(r => setRows(r.rows)).catch(e => onErr(e.message || String(e))); }, [day, u, onErr]);
+  useEffect(() => { load(); }, [load]);
+  const picks = Object.keys(rm).filter(k => rm[k]);
+  // 실제로 안 나간 주문이 들어갔을 때(합배송 자동 덧붙이기 등) 발송 기록에서 뺀다 — 그 발송이 뺀 재고도 되돌린다
+  const unmark = async () => {
+    if (!window.confirm(`${name} ${day} 발송 기록에서 ${picks.length}건을 뺍니다.\n실제로 안 나간 주문만 고르세요.`)) return;
+    setBusy(true);
+    try {
+      const r = await dcov.unmark(day, u, picks);
+      setRm({}); load();
+      await onChanged(`🗑 ${name} 발송 기록 ${r.removed}건 뺌` + (r.stock_restored ? ` · 재고 ${r.stock_restored}건 되돌림` : '') + ' — 다시 매칭하세요.');
+    } catch (e: any) { onErr('빼기 실패: ' + (e.message || e)); }
+    finally { setBusy(false); }
+  };
   if (!rows) return <div className="text-xs text-gray-500">불러오는 중…</div>;
   return (
     <div className="border rounded-xl p-3 space-y-2">
@@ -235,15 +252,18 @@ function SentBox({ day, u, name, onErr }: { day: string; u: string; name: string
         <button onClick={() => downloadCsv(`발송_${u}_${day}.csv`, rows.map(r => ({
           주문번호: r.order_no, 수취인: r.recipient, 상품명: r.product_name, 수량: r.qty, 송장번호: r.tracking_no, 택배사: r.courier, 경로: r.platform })))}
           disabled={!rows.length} className="px-2 py-1 rounded border bg-white text-xs disabled:opacity-40">📥 CSV</button>
+        <button onClick={unmark} disabled={!picks.length || busy}
+          className="px-2 py-1 rounded border border-red-300 bg-white text-red-700 text-xs disabled:opacity-40">🗑 {picks.length}건 발송 기록에서 빼기</button>
       </div>
       <div className="overflow-x-auto max-h-80">
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-gray-500"><tr>
-            <th className="text-left p-1">주문번호</th><th className="text-left p-1">수취인</th><th className="text-left p-1">상품명</th>
+            <th className="p-1" title="실제로 안 나간 주문">빼기</th><th className="text-left p-1">주문번호</th><th className="text-left p-1">수취인</th><th className="text-left p-1">상품명</th>
             <th className="text-right p-1">수량</th><th className="text-left p-1">송장번호</th><th className="text-left p-1">택배사</th><th className="text-left p-1">경로</th>
           </tr></thead>
           <tbody>{rows.map((r, i) => (
             <tr key={r.order_no + i} className="border-t">
+              <td className="p-1 text-center"><input type="checkbox" checked={!!rm[r.order_no]} onChange={e => setRm({ ...rm, [r.order_no]: e.target.checked })} /></td>
               <td className="p-1 font-mono">{r.order_no}</td><td className="p-1">{r.recipient}</td>
               <td className="p-1 max-w-[18rem] truncate" title={r.product_name}>{r.product_name}</td>
               <td className="p-1 text-right">{r.qty}</td><td className="p-1 font-mono">{r.tracking_no}</td>

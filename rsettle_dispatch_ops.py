@@ -204,6 +204,20 @@ def mark_dispatched(username, d, orders):
     return {'saved': int(_dsync.mark_dispatched(u, rows, d) or 0)}
 
 
+def unmark_dispatched(username, d, order_nos):
+    """잘못 들어간 발송 기록 빼기 — 실제로 안 나간 주문. 그날 그 사람 발송 기록에 있는 것만."""
+    from db_dispatch_log import remove_dispatch
+    d, u = _day(d), _known(username)
+    onos = [_s(o) for o in (order_nos or []) if _s(o)]
+    if not onos:
+        raise ValueError("뺄 주문을 고르세요.")
+    have = {r['order_no'] for r in dispatched(u, d)}
+    bad = [o for o in onos if o not in have]
+    if bad:
+        raise ValueError(f"그날 발송 기록에 없는 주문입니다: {', '.join(bad[:5])}")
+    return remove_dispatch(u, onos, d)
+
+
 def online_mark(username, d, picks, by=''):
     """미발송 주문 중 코스트코 온라인몰 직배송 건 → 청구에 싣는다(택배비·포장비 없음).
 

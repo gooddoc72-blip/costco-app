@@ -549,6 +549,25 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                     } for x in _dl]), use_container_width=True, hide_index=True)
                     st.caption(f"{dmap.get(_du3, _du3)} · {len(_dl)}건 "
                                "· 경로 '업로드'는 발송 파일로 넣은 건입니다.")
+                    # 실제로 안 나간 주문이 들어갔을 때(합배송 자동 덧붙이기 등) 빼는 길
+                    _rm_lbl = {f"{x.get('order_no')} · {x.get('recipient') or ''} · "
+                               f"{str(x.get('product_name') or '')[:24]} · 송장 {x.get('tracking_no') or '-'}":
+                               str(x.get('order_no') or '') for x in _dl if x.get('order_no')}
+                    _rm_pick = st.multiselect("🗑 실제로 안 나간 주문 고르기 (발송 기록에서 뺍니다)",
+                                              list(_rm_lbl), key=f"rs_dsp_rm_{d_day}_{_du3}")
+                    if _rm_pick and st.button(f"🗑 {len(_rm_pick)}건 발송 기록에서 빼기",
+                                              key=f"rs_dsp_rmb_{d_day}_{_du3}"):
+                        try:
+                            from db_dispatch_log import remove_dispatch as _rmd
+                            _rr = _rmd(_du3, [_rm_lbl[k] for k in _rm_pick], str(d_day))
+                            st.session_state['_rs_rematch'] = True   # 발송건이 줄었다 — 매칭을 다시 돌린다
+                            st.session_state.pop('rs_alloc', None)
+                            st.success(f"🗑 발송 기록 {_rr['removed']}건을 뺐습니다"
+                                       + (f" · 재고 {_rr['stock_restored']}건 되돌림" if _rr['stock_restored'] else "")
+                                       + " — 다시 매칭하세요.")
+                            st.rerun()
+                        except Exception as _e:
+                            st.error(f"빼기 실패: {_e}")
                     try:
                         _csv2 = pd.DataFrame(_dl).to_csv(index=False).encode('utf-8-sig')
                         st.download_button("📥 발송 목록 CSV", data=_csv2,

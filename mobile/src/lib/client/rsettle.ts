@@ -178,6 +178,8 @@ export const dcov = {
   pending: (d: string, u: string) =>
     call<{ rows: DcPending[]; online_dropped: number }>('GET', `${B}/day/${d}/dispatch/pending?username=${encodeURIComponent(u)}`),
   sent: (d: string, u: string) => call<{ rows: DcSent[] }>('GET', `${B}/day/${d}/dispatch/sent?username=${encodeURIComponent(u)}`),
+  unmark: (d: string, username: string, order_nos: string[]) =>
+    call<{ removed: number; stock_restored: number }>('POST', `${B}/day/${d}/dispatch/unmark`, { username, order_nos }),
   dates: (u: string) => call<{ dates: string[] }>('GET', `${B}/dispatch-dates?username=${encodeURIComponent(u)}`),
   includeSelf: (d: string, on: boolean) => call<{ include_self: boolean }>('POST', `${B}/day/${d}/include-self`, { on }),
   pull: (d: string, usernames: string[]) =>

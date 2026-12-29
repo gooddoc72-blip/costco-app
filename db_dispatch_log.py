@@ -601,3 +601,37 @@ def get_dispatch_dates(username: str, limit: int = 30) -> list:
     ).fetchall()
     conn.close()
     return [r['dispatched_at'] for r in rows]
+
+
+def remove_dispatch(username: str, order_nos: list, dispatched_at: str) -> dict:
+    """잘못 들어간 발송 기록을 뺀다 — 실제로 안 나간 주문(합배송 오인 등).
+
+    그 날짜 행만 지운다. 그 주문의 발송 기록이 다른 날짜에도 남아 있지 않으면
+    그 발송이 만든 재고 차감도 되돌린다(정산 차감·정산 끝난 타인재고는 남김).
+    반환: {'removed': n, 'stock_restored': n}
+    """
+    onos = sorted({str(o).strip() for o in (order_nos or []) if str(o or '').strip()})
+    d = str(dispatched_at or '').strip()[:10]
+    if not (onos and d):
+        return {'removed': 0, 'stock_restored': 0}
+    conn = get_user_db(username)
+    _ensure_table(conn)
+    removed, gone = 0, []
+    try:
+        for o in onos:
+            removed += conn.execute(
+                "DELETE FROM dispatch_log WHERE order_no=? AND substr(dispatched_at,1,10)=?",
+                (o, d)).rowcount or 0
+            if not conn.execute("SELECT 1 FROM dispatch_log WHERE order_no=? LIMIT 1", (o,)).fetchone():
+                gone.append(o)
+        conn.commit()
+    finally:
+        conn.close()
+    restored = 0
+    if gone:
+        try:
+            from db_inventory import revert_dispatch_moves
+            restored = revert_dispatch_moves(gone)
+        except Exception:
+            restored = 0
+    return {'removed': removed, 'stock_restored': restored}
