@@ -175,6 +175,7 @@ class DispatchSaveReq(BaseModel):
     skip_existing: bool = True
     use_row_date: bool = True
     move_wrong_date: bool = True
+    drop_combined: list = []         # 합배송 중 같이 안 나간 'username|order_no'
 
 
 class UnknownAssign(BaseModel):
@@ -242,7 +243,8 @@ def dispatch_summary(token: str, the_date: str = Query('', alias='date'), admin:
 @router.post("/dispatch/{token}/save")
 def dispatch_save(token: str, req: DispatchSaveReq, admin: dict = Depends(require_admin)):
     try:
-        return _dsvc().save(token, _d(req.date), req.skip_existing, req.use_row_date, req.move_wrong_date)
+        return _dsvc().save(token, _d(req.date), req.skip_existing, req.use_row_date, req.move_wrong_date,
+                            drop=[str(x) for x in (req.drop_combined or [])])
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

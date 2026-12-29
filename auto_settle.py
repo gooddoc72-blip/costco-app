@@ -41,6 +41,7 @@ def upload_dispatch(records, headers):
             _du.save_sender_map(smap)
         external, unknown = _du.split_external(unknown, smap)
     dates = _du.file_dates(records, headers)
+    by_user, unknown, _nopick = _du.drop_not_shipped(by_user, unknown, bool(cm.get('dispatched_at')) and bool(dates))
     if not dates:
         return {'ok': False, 'error': '파일에서 발송일(접수일자·집화일자) 열을 찾지 못했습니다'}
     saved, skipped, moved = _du.save_dispatch(

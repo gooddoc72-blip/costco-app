@@ -18,7 +18,7 @@ import dispatch_upload as du
 _PREV = {}              # token → {'at', 'by_user', 'unknown', 'dates', ...}
 _TTL = 3 * 3600
 _STD = ('order_no', 'tracking_no', 'recipient', 'product_name', 'qty', 'courier',
-        'dispatched_at', 'sender_code', 'sender_name')
+        'dispatched_at', 'sender_code', 'sender_name', 'ship_status')
 
 
 def _gc():
@@ -95,6 +95,8 @@ def preview(files):
     cm['order_no_alt'] = alt
     dates = du.file_dates(recs, cols)
     by_user, unknown = du.classify_rows(recs, cm, idx)
+    # 출고 전 줄(집화일자 없음·택배 상태 접수/취소)은 발송건이 아니다
+    by_user, unknown, nopick = du.drop_not_shipped(by_user, unknown, bool(cm.get('dispatched_at')) and bool(dates))
     smap = du.load_sender_map() if cm.get('sender_code') else {}
     external = []
     if cm.get('sender_code'):
@@ -135,6 +137,9 @@ def preview(files):
         'columns': {k: cm.get(k) or '' for k in ('order_no', 'tracking_no', 'recipient', 'courier', 'sender_code')},
         'dates': [{'date': str(k), 'count': v} for k, v in sorted(dates.items())], 'default_date': str(default_date),
         'dup_owner': len(dup or []), 'external': len(external), 'already_saved': n_saved,
+        'not_shipped': [{'username': x['username'], 'order_no': x.get('order_no', ''),
+                         'recipient': x.get('recipient', ''), 'product_name': str(x.get('product_name') or '')[:30],
+                         'tracking_no': x.get('tracking_no', ''), 'why': x['_why']} for x in nopick[:300]],
         'combined': [{'username': x['username'], 'with': x['_combined_with'], 'order_no': x['order_no'],
                       'recipient': x.get('recipient', ''), 'product_name': str(x.get('product_name') or '')[:30],
                       'tracking_no': x.get('tracking_no', '')} for x in comb],
@@ -182,9 +187,28 @@ def summary(token, the_date):
             'total': sum(r['count'] for r in rows), 'new_total': sum(r['new'] for r in rows), 'ship': ship}
 
 
-def save(token, the_date, skip_existing=True, use_row_date=True, move_wrong_date=True):
-    """분류된 발송건을 발송 기록에 저장. 반환: 사용자별 저장 수·건너뜀·옮김·줄별 결과."""
+def drop_combined(p, keys):
+    """합배송으로 붙인 주문 중 관리자가 '같이 안 나감'으로 끈 것을 뺀다. keys: ['username|order_no']."""
+    ks = {str(k) for k in (keys or [])}
+    if not ks:
+        return 0
+    n = 0
+    for u in list(p['by_user']):
+        rows = p['by_user'][u]
+        keep = [r for r in rows if not (r.get('_combined_with') and f"{u}|{r.get('order_no')}" in ks)]
+        n += len(rows) - len(keep)
+        if keep:
+            p['by_user'][u] = keep
+        else:
+            p['by_user'].pop(u)
+    return n
+
+
+def save(token, the_date, skip_existing=True, use_row_date=True, move_wrong_date=True, drop=None):
+    """분류된 발송건을 발송 기록에 저장. 반환: 사용자별 저장 수·건너뜀·옮김·줄별 결과.
+    drop: 합배송 중 빼기로 한 'username|order_no' — 미리보기에서 빼 두므로 뒤의 대신 발송처리에도 안 들어간다."""
     p = _get(token)
+    drop_combined(p, drop)
     det = []
     use_row = bool(use_row_date and p['dates'])
     saved, skipped, moved = du.save_dispatch(p['by_user'], str(the_date), detail=det,

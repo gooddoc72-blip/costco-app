@@ -20,6 +20,7 @@ export default function DispatchPanel({ day, names, onSaved, onErr }: {
   const [asg, setAsg] = useState<Record<number, string>>({});
   const [det, setDet] = useState<DispSaveRes | null>(null);
   const [pick, setPick] = useState<Record<string, boolean>>({});
+  const [offComb, setOffComb] = useState<Record<string, boolean>>({});   // 합배송 중 같이 안 나간 것
   const [courier, setCourier] = useState('CJ대한통운');
   const [agree, setAgree] = useState(false);
   const [shipRes, setShipRes] = useState<ShipRes | null>(null);
@@ -39,7 +40,7 @@ export default function DispatchPanel({ day, names, onSaved, onErr }: {
       const files = await Promise.all(Array.from(fl).map(async f => ({ name: f.name, content_b64: await fileToB64(f) })));
       const r = await dispatch.preview(files);
       setP(r); setSum(r.summary || null); setAsg(Object.fromEntries((r.unknown || []).filter(u => u.pre).map(u => [u.idx, u.pre])));
-      setPick({}); setAgree(false);
+      setPick({}); setAgree(false); setOffComb({});
       if (r.default_date) setDd(r.default_date);
     } catch (e: any) { onErr('발송 파일 읽기 실패: ' + (e.message || e)); }
     finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
@@ -51,7 +52,7 @@ export default function DispatchPanel({ day, names, onSaved, onErr }: {
   const save = async () => {
     if (!p?.token) return;
     setBusy(true);
-    try { const r = await dispatch.save(p.token, dd, opt); setDet(r); onSaved(doneMsg(r, '🚚 발송 기록')); await refresh(p.token, dd); }
+    try { const r = await dispatch.save(p.token, dd, { ...opt, drop_combined: Object.keys(offComb).filter(k => offComb[k]) }); setDet(r); onSaved(doneMsg(r, '🚚 발송 기록')); await refresh(p.token, dd); }
     catch (e: any) { onErr('발송 기록 저장 실패: ' + (e.message || e)); }
     finally { setBusy(false); }
   };
@@ -129,8 +130,13 @@ export default function DispatchPanel({ day, names, onSaved, onErr }: {
               {!!p.dup_owner && <div className="text-xs text-orange-700">⚠️ 두 사용자에 걸친 주문번호 {p.dup_owner}건 — 분류가 부정확할 수 있습니다.</div>}
               {!!p.external && <div className="text-xs text-gray-500">🏢 코코비즈 밖 업체 발송 {p.external}건은 뺐습니다(발송고객코드 기준).</div>}
               {!!p.already_saved && <div className="text-xs text-gray-500">✅ 미분류 중 이미 저장된 {p.already_saved}건은 그 사용자 발송건으로 넣었습니다.</div>}
-              {!!p.combined?.length && <details className="text-xs"><summary className="cursor-pointer">📦 합배송 {p.combined.length}건 — 대표 주문과 같은 송장으로 함께 기록·발송처리</summary>
-                {p.combined.map((c, i) => <div key={i}>· {nm(c.username)} {c.order_no} ← {c.with} · {c.recipient} · {c.product_name}</div>)}</details>}
+              {!!p.not_shipped?.length && <details className="text-xs"><summary className="cursor-pointer text-gray-600">🚫 출고 전 {p.not_shipped.length}건 제외 — 송장만 뽑고 택배가 아직 안 가져간 건(집화일자 없음·접수/취소)</summary>
+                {p.not_shipped.map((c, i) => <div key={i}>· {nm(c.username)} {c.order_no} · {c.recipient} · {c.product_name} — {c.why}</div>)}</details>}
+              {!!p.combined?.length && <details open className="text-xs border border-orange-200 bg-orange-50 rounded p-2"><summary className="cursor-pointer font-medium">📦 합배송 {p.combined.length}건 — 대표 주문과 같은 송장으로 함께 기록·발송처리 (확인 필요)</summary>
+                <div className="text-gray-600 my-1">수취인·연락처·주소가 같은 미발송 주문을 붙였습니다. <b>실제로 같은 상자에 넣지 않은 주문은 체크를 끄세요</b> — 끄면 저장할 때 빠집니다.</div>
+                {p.combined.map((c, i) => { const k = `${c.username}|${c.order_no}`; return (
+                  <label key={i} className="flex items-center gap-1"><input type="checkbox" checked={!offComb[k]} onChange={e => setOffComb({ ...offComb, [k]: !e.target.checked })} />
+                    {nm(c.username)} {c.order_no} ← {c.with} · {c.recipient} · {c.product_name}</label>); })}</details>}
               {p.token && (
                 <>
                   <div className="flex flex-wrap items-center gap-2">

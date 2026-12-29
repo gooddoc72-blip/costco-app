@@ -43,7 +43,44 @@ COLUMN_HINTS = {
     # 주문번호가 없거나 코코비즈 밖 업체 건을 가르는 데 쓴다(sender map).
     'sender_code': ('발송고객코드', '고객코드', 'sender_code'),
     'sender_name': ('송하인', '송화인', '보내는분', '발송고객명', 'sender_name'),
+    # 택배 진행 상태 — '접수'(송장만 뽑음)·'취소'는 아직 안 나간 건이다
+    'ship_status': ('배송상태', '집배송상태', '처리상태', '진행상태', 'ship_status'),
 }
+
+#: 택배 상태가 이 값이면 출고 전(송장만 뽑았거나 취소)
+_NOT_SHIPPED_STATUS = ('접수', '예약', '미집화', '집화예정', '집하예정', '접수완료', '예약접수')
+
+
+def not_shipped_reason(item, has_dates):
+    """파일 한 줄이 아직 출고 전이면 그 이유, 나갔으면 ''.
+
+    CJ 배송상세에는 송장만 뽑고 택배가 실어 가지 않은 줄도 들어 있다. 그 줄은
+    집화일자가 비어 있는데, 예전엔 빈 날짜를 화면에서 고른 발송일로 채워 저장해
+    출고 안 된 주문이 발송건이 됐다.
+    """
+    stt = str(item.get('ship_status') or '').strip()
+    if stt and ('취소' in stt or stt in _NOT_SHIPPED_STATUS):
+        return f"택배 상태 '{stt}'"
+    if has_dates and not str(item.get('dispatched_at') or '').strip():
+        return '집화일자 없음(택배가 아직 안 가져감)'
+    return ''
+
+
+def drop_not_shipped(by_user, unknown, has_dates):
+    """분류 결과에서 출고 전 줄을 뺀다. 반환: (by_user, unknown, 뺀 줄[username·_why 포함])."""
+    out, nopick = {}, []
+    for u, rows in (by_user or {}).items():
+        keep = []
+        for r in rows:
+            why = not_shipped_reason(r, has_dates)
+            if why:
+                nopick.append(dict(r, username=u, _why=why))
+            else:
+                keep.append(r)
+        if keep:
+            out[u] = keep
+    unknown = [x for x in (unknown or []) if not not_shipped_reason(x, has_dates)]
+    return out, unknown, nopick
 
 #: 발송고객코드 → 누구인가. 한 번 정하면 기억한다(app_settings에 JSON).
 #   {code: {'kind': 'user'|'external'|'shared', 'username': .., 'name': ..}}
@@ -279,6 +316,7 @@ def classify_rows(records, colmap, owner_index):
                                                 int(_dm.group(3))) if _dm else ''),
             'sender_code': str(_g('sender_code') or '').strip(),
             'sender_name': str(_g('sender_name') or '').strip(),
+            'ship_status': str(_g('ship_status') or '').strip(),
             '_row': i + 1,
         }
         try:
@@ -1096,7 +1134,7 @@ def render_panel(dmap, USERNAME):
                    + ("" if _same else "  ·  ⚠️ 파일마다 열이 달라 각각 자동 인식합니다"))
 
         _STD = ('order_no', 'tracking_no', 'recipient', 'product_name', 'qty', 'courier',
-                'dispatched_at', 'sender_code', 'sender_name')
+                'dispatched_at', 'sender_code', 'sender_name', 'ship_status')
         if _same:
             _df = pd.concat([_d for _, _d in _frames], ignore_index=True)
         else:
@@ -1163,6 +1201,7 @@ def render_panel(dmap, USERNAME):
                 'qty':          _pick(_m2, "수량", 'qty'),
                 'courier':      _pick(_m3, "택배사", 'courier'),
                 'dispatched_at': _guess.get('dispatched_at'),
+                'ship_status':  _guess.get('ship_status'),
                 'sender_code':  _pick(_m1, "발송고객코드", 'sender_code'),
                 'sender_name':  _pick(_m2, "송하인(보낸 업체)", 'sender_name'),
                 'order_no_alt': _alt,      # 스토어가 섞였을 때 함께 볼 열
@@ -1203,6 +1242,19 @@ def render_panel(dmap, USERNAME):
             st.warning(f"⚠️ 두 사용자에 걸친 주문번호 {len(_dup)}건이 있습니다 — "
                        "그 건은 분류가 부정확할 수 있습니다.")
         _by_user, _unknown = classify_rows(_recs0, _cm, _idx)
+        # 출고 전 줄(집화일자 없음·택배 상태 접수/취소)은 발송건이 아니다 — 저장에서 뺀다
+        _by_user, _unknown, _nopick = drop_not_shipped(
+            _by_user, _unknown, bool(_cm.get('dispatched_at')) and bool(_dates))
+        if _nopick:
+            with st.expander(f"🚫 출고 전 {len(_nopick)}건 제외 — 송장만 뽑고 택배가 아직 안 가져간 건",
+                             expanded=False):
+                st.caption("집화일자가 비었거나 택배 상태가 접수·취소인 줄입니다. 발송 기록에 넣지 않습니다. "
+                           "다음 날 파일에 집화일자가 찍혀 나오면 그때 들어갑니다.")
+                st.dataframe(pd.DataFrame([{
+                    '사용자': dmap.get(x['username'], x['username']), '주문번호': x.get('order_no', ''),
+                    '수취인': x.get('recipient', ''), '상품명': str(x.get('product_name') or '')[:30],
+                    '송장번호': x.get('tracking_no', ''), '이유': x['_why']} for x in _nopick]),
+                    use_container_width=True, hide_index=True)
         # 보낸 업체(발송고객코드)로 코코비즈 밖 업체 건을 가른다 — 기록·매칭에서 뺀다
         _smap = load_sender_map() if _cm.get('sender_code') else {}
         if _cm.get('sender_code'):
@@ -1241,16 +1293,30 @@ def render_panel(dmap, USERNAME):
         # 합배송 — 송장 하나에 담겨 나간 다른 주문도 같은 송장으로 함께 넣는다
         _by_user, _comb = expand_combined(_by_user)
         if _comb:
+            # 같은 사람이 따로 주문해 **한 건만** 보낸 경우도 붙는다 — 사람이 보고 뺄 수 있게 한다
             with st.expander(f"📦 합배송 {len(_comb)}건 추가 — 대표 주문과 같은 송장으로 "
-                             "함께 기록·발송처리합니다", expanded=False):
+                             "함께 기록·발송처리합니다 (확인 필요)", expanded=True):
                 st.caption("CJ 파일에는 상자마다 대표 주문 하나만 찍힙니다. 같은 주문번호이거나 "
-                           "**수취인·연락처·주소가 모두 같은 미발송 주문**을 찾아 붙였습니다.")
-                st.dataframe(pd.DataFrame([{
+                           "**수취인·연락처·주소가 모두 같은 미발송 주문**을 찾아 붙였습니다. "
+                           "**실제로 같은 상자에 넣지 않은 주문은 체크를 끄세요** — 끄면 발송 기록에서 빠집니다.")
+                _cdf = pd.DataFrame([{
+                    '함께 나감': True,
                     '사용자': dmap.get(x['username'], x['username']),
                     '대표 주문': x['_combined_with'], '함께 나간 주문': x['order_no'],
                     '수취인': x.get('recipient', ''), '상품명': str(x.get('product_name') or '')[:30],
-                    '송장번호': x.get('tracking_no', '')} for x in _comb]),
-                    use_container_width=True, hide_index=True)
+                    '송장번호': x.get('tracking_no', '')} for x in _comb])
+                _ced = st.data_editor(_cdf, use_container_width=True, hide_index=True,
+                                      disabled=[c for c in _cdf.columns if c != '함께 나감'],
+                                      key=f"du_comb_{_dd}")
+                _drop = {(x['username'], x['order_no']) for x, _on in
+                         zip(_comb, list(_ced['함께 나감'])) if not bool(_on)}
+                if _drop:
+                    for _u in list(_by_user):
+                        _by_user[_u] = [r for r in _by_user[_u]
+                                        if not (r.get('_combined_with') and (_u, r.get('order_no')) in _drop)]
+                        if not _by_user[_u]:
+                            _by_user.pop(_u)
+                    st.caption(f"↩ 합배송 {len(_drop)}건을 뺐습니다.")
         _tot = sum(len(v) for v in _by_user.values())
         st.markdown(f"### 분류 결과 — {_tot}건 매칭 · {len(_unknown)}건 미분류")
         _new_total, _other_dates = 0, {}

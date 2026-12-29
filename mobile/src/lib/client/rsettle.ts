@@ -128,6 +128,7 @@ export interface DispPreview {
   notes?: string[]; columns?: Record<string, string>; dates?: { date: string; count: number }[]; default_date?: string;
   dup_owner?: number; external?: number; already_saved?: number;
   combined?: { username: string; with: string; order_no: string; recipient: string; product_name: string; tracking_no: string }[];
+  not_shipped?: { username: string; order_no: string; recipient: string; product_name: string; tracking_no: string; why: string }[];
   unknown?: DispUnknown[]; summary?: DispSummary; couriers?: string[];
 }
 export interface DispSaveRes { saved: Record<string, number>; total: number; skipped: number; moved?: number; bad?: number;
@@ -139,7 +140,7 @@ export interface Job<T> { running: boolean; lines: string[]; error: string; star
 export const dispatch = {
   preview: (files: { name: string; content_b64: string }[]) => call<DispPreview>('POST', `${B}/dispatch/preview`, { files }),
   summary: (token: string, date: string) => call<DispSummary>('GET', `${B}/dispatch/${token}/summary?date=${date}`),
-  save: (token: string, date: string, o: { skip_existing: boolean; use_row_date: boolean; move_wrong_date: boolean }) =>
+  save: (token: string, date: string, o: { skip_existing: boolean; use_row_date: boolean; move_wrong_date: boolean; drop_combined?: string[] }) =>
     call<DispSaveRes>('POST', `${B}/dispatch/${token}/save`, { date, ...o }),
   unknown: (token: string, date: string, assign: { idx: number; username: string; qty?: number }[],
     o: { skip_existing: boolean; use_row_date: boolean; move_wrong_date: boolean }) =>
