@@ -12,6 +12,7 @@ from api.billing import require_admin, _names
 import dispatch_source as dsrc
 from db_core import get_auth_db
 from db_dispatch_log import search_dispatched
+from order_who import find_orders
 
 router = APIRouter(prefix="/api/dsearch", tags=["dispatch-search"])
 
@@ -103,3 +104,38 @@ def search(q: str = Query("", max_length=80), date_from: Optional[date] = None,
     out['products'] = out['products'][:200]
     return {**out, 'q': q, 'recipient': recipient, 'date_from': str(d1), 'date_to': str(d2), 'total': len(hits),
             'rows': rows, 'kinds': kinds, 'n_all': n_all, 'kind': kind, 'names': names, 'errors': errors, 'cut': cut}
+
+
+@router.get("/orders")
+def orders_by_recipient(recipient: str = Query(..., min_length=1, max_length=40),
+                        date_from: Optional[date] = None, date_to: Optional[date] = None,
+                        _: dict = Depends(require_admin)):
+    """받는 분 이름으로 '이 주문 누구 것인가' — 발송 안 된 주문 포함, 전체 판매자."""
+    d2 = date_to or date.today()
+    d1 = date_from or (d2 - timedelta(days=60))
+    if d1 > d2:
+        raise HTTPException(status_code=400, detail="시작일이 종료일보다 늦습니다")
+    if (d2 - d1).days > MAX_DAYS:
+        raise HTTPException(status_code=400, detail=f"한 번에 {MAX_DAYS}일까지 조회합니다")
+    if not ''.join(recipient.split()):
+        raise HTTPException(status_code=400, detail="받는 분 이름을 넣어 주세요")
+    names = _names()
+    rows, errors = [], []
+    for u in names:
+        try:
+            found = find_orders(u, recipient, str(d1), str(d2))
+        except Exception as e:
+            errors.append(f"{names.get(u, u)}: {e}")
+            continue
+        for r in found:
+            r['username'] = u
+            r['name'] = names.get(u, u)
+        rows += found
+    rows.sort(key=lambda r: r['order_date'], reverse=True)
+    sellers = {}
+    for r in rows:
+        s = sellers.setdefault(r['username'], {'username': r['username'], 'name': r['name'], 'n': 0, 'sent': 0})
+        s['n'] += 1
+        s['sent'] += 1 if r['dispatched_at'] else 0
+    return {'recipient': recipient, 'date_from': str(d1), 'date_to': str(d2), 'total': len(rows),
+            'sellers': sorted(sellers.values(), key=lambda s: -s['n']), 'rows': rows[:1000], 'errors': errors}
