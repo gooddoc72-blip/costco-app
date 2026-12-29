@@ -200,3 +200,39 @@ def daily_delete(req: DailyDelReq, user: dict = Depends(require_login)):
     from db import delete_daily_orders
     return {"deleted": delete_daily_orders(user["username"], order_date=req.order_date,
                                            order_nos=req.order_nos or None)}
+
+
+# ── 모바일 송장등록: 스토어 발송처리 ─────────────────────────
+class ShipRow(BaseModel):
+    order_no: str
+    tracking_no: str = ""
+
+
+class ShipPreviewReq(BaseModel):
+    rows: List[ShipRow]
+
+
+class ShipReq(BaseModel):
+    rows: List[ShipRow]
+    courier: str
+    date: str
+    drop_combined: List[str] = []
+    agree: bool = False
+
+
+@router.post("/ship/preview")
+def ship_preview(req: ShipPreviewReq, user: dict = Depends(require_login)):
+    import user_ship_service as us
+    return us.preview(user["username"], [r.dict() for r in req.rows])
+
+
+@router.post("/ship")
+def ship(req: ShipReq, user: dict = Depends(require_login)):
+    """고객에게 발송 알림이 가고 되돌릴 수 없다 — 화면에서 확인(agree)을 받은 뒤에만."""
+    import user_ship_service as us
+    if not req.agree:
+        raise HTTPException(status_code=400, detail="발송처리 확인에 체크하세요")
+    u = user["username"]
+    rows = [r.dict() for r in req.rows]
+    return _start(user, lambda log: us.ship(u, rows, req.courier, req.date, req.drop_combined, log=log))
+

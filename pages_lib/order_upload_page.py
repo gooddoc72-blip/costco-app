@@ -386,7 +386,16 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
         st.divider()
 
     # ── API 자동 조회 ──
+    # 채널별 조회 버튼을 크게(이 화면의 버튼에만 — st-key-<버튼 key>)
+    st.markdown(
+        "<style>"
+        + "".join(f".st-key-{k} button{{min-height:3.4rem;border-radius:10px}}"
+                  f".st-key-{k} button p{{font-size:1.25rem;font-weight:800}}"
+                  for k in ('api_fetch', 'cq_fetch', 'st11_fetch', 'esm_fetch'))
+        + ".ou-ch-head{font-size:1.45rem;font-weight:800;margin:.6rem 0 .1rem}"
+        "</style>", unsafe_allow_html=True)
     if HAS_NAVER_API and api_id and api_secret:
+        st.markdown("<div class='ou-ch-head'>🟢 네이버 주문 수집</div>", unsafe_allow_html=True)
         _nav_r1c1, _nav_r1c2, _nav_r1c3, _nav_r1c4 = st.columns([2, 1.2, 1.2, 1])
         with _nav_r1c1:
             status_options = {"배송준비 (발주확인)": "PAYED", "결제완료 (신규주문)": "PAYED", "전체 (신규+배송준비)": "ALL"}
@@ -681,6 +690,7 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     cq_vendor = _gs('coupang_vendor_id')
 
     if HAS_COUPANG_API and cq_access and cq_secret and cq_vendor:
+        st.markdown("<div class='ou-ch-head'>🟡 쿠팡 주문 수집</div>", unsafe_allow_html=True)
         cq_c1, cq_c2, cq_c3, cq_c4 = st.columns([2, 1.2, 1.2, 1])
         with cq_c1:
             _cq_status_opts = {
@@ -834,6 +844,76 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
         st.divider()
     elif HAS_COUPANG_API and not cq_access:
         st.caption("💡 설정에서 쿠팡 Wing API 키를 등록하면 쿠팡 주문도 자동 조회됩니다.")
+
+    # ── 11번가 · G마켓/옥션 주문 조회 ─────────────────────────
+    #   수집·저장은 새 화면 '일일 주문 수집'과 같은 함수(order_collect_service). 저장 뒤
+    #   그 주문만 지금 목록에 붙인다(네이버·쿠팡 목록은 그대로).
+    try:
+        import market_orders_api as _mapi_o
+        _mk_st, _mk_esm = _mapi_o.market_keys(
+            {k: _gs(k) for k in ('st11_api_key', 'esm_master_id', 'esm_api_key',
+                                 'esm_gmarket_id', 'esm_auction_id')})
+    except Exception:
+        _mk_st, _mk_esm = None, None
+    _mk_msg = st.session_state.pop('_mk_collect_msg', None)
+    if _mk_msg:
+        st.success(_mk_msg)
+    if _mk_st or _mk_esm:
+        st.markdown("<div class='ou-ch-head'>🔴 11번가 · 🟩 G마켓/옥션 주문 수집</div>",
+                    unsafe_allow_html=True)
+        _mc1, _mc2, _mc3, _mc4 = st.columns([1.2, 1.2, 1.3, 1.3])
+        _mk_from = _mc1.date_input("시작일", value=datetime.today() - timedelta(days=2), key="mk_date_from")
+        _mk_to = _mc2.date_input("종료일", value=datetime.today(), key="mk_date_to")
+        _mc3.write(""); _mc3.write("")
+        _st11_btn = _mc3.button("🔴 11번가 주문 조회", type="primary", key="st11_fetch",
+                                disabled=not _mk_st, use_container_width=True,
+                                help=None if _mk_st else "설정에서 11번가 키를 넣으세요")
+        _mc4.write(""); _mc4.write("")
+        _esm_btn = _mc4.button("🟩 G마켓·옥션 주문 조회", type="primary", key="esm_fetch",
+                               disabled=not _mk_esm, use_container_width=True,
+                               help=None if _mk_esm else "설정에서 G마켓·옥션 키를 넣으세요")
+        if _st11_btn or _esm_btn:
+            import order_collect_service as _ocs
+            _mk_name = '11번가' if _st11_btn else 'G마켓·옥션'
+            _mk_r = None
+            try:
+                with st.spinner(f"{_mk_name} 주문 조회 중… ({_mk_from} ~ {_mk_to})"
+                                + ("" if _st11_btn else " — 조회 한 번에 5초씩 걸립니다")):
+                    _fn = _ocs.collect_st11 if _st11_btn else _ocs.collect_esm
+                    _mk_r = _fn(USERNAME, _mk_from.strftime("%Y-%m-%d"), _mk_to.strftime("%Y-%m-%d"))
+            except Exception as _e:
+                st.error(f"❌ {_mk_name} 조회 실패: {_e}")
+            if _mk_r:
+                for _w in _mk_r.get('warnings') or []:
+                    st.warning(_w)
+                for _er in _mk_r.get('errors') or []:
+                    st.error(_er)
+                _mk_nos = {str(o) for o in _mk_r.get('order_nos') or []}
+                _mk_rows = [r for r in get_active_orders(USERNAME) if str(r.get('order_no')) in _mk_nos]
+                if _mk_rows:
+                    _mk_df = db_rows_to_orders_df(_mk_rows)
+                    for _c in ['수량', '최종 상품별 총 주문금액', '배송비 합계', '제주/도서 추가배송비', '정산예정금액']:
+                        if _c in _mk_df.columns:
+                            _mk_df[_c] = pd.to_numeric(_mk_df[_c], errors='coerce').fillna(0).astype(int)
+                    _mk_df['플랫폼'] = _mk_df['상품주문번호'].apply(
+                        lambda x: '🔴 11번가' if str(x).startswith('11ST_')
+                        else '🟩 G마켓' if str(x).startswith('GM_') else '🟩 옥션')
+                    _prev = st.session_state.get('orders')
+                    if _prev is not None and not _prev.empty and '상품주문번호' in _prev.columns:
+                        _prev = _prev[~_prev['상품주문번호'].astype(str).isin(set(_mk_df['상품주문번호'].astype(str)))]
+                        _mk_df = pd.concat([_prev, _mk_df], ignore_index=True)
+                    st.session_state['orders'] = _mk_df.sort_values('상품명').reset_index(drop=True)
+                    st.session_state['orders_unsaved'] = True
+                    st.session_state.pop('_orders_cleared', None)
+                    st.session_state.setdefault('order_date', datetime.today().strftime("%Y-%m-%d"))
+                    st.session_state['_mk_collect_msg'] = (
+                        f"✅ {_mk_name} 주문 {len(_mk_rows)}건 조회 — 아래 목록의 {_mk_name} 탭에 있습니다. "
+                        "💾 저장 버튼을 눌러 수익계산에 반영하세요")
+                    st.rerun()
+                elif not _mk_r.get('errors'):
+                    st.info(f"조회된 {_mk_name} 주문이 없습니다."
+                            + (f" (마감시각 이후 {_mk_r['deferred_cut']}건은 내일분)" if _mk_r.get('deferred_cut') else ""))
+        st.divider()
 
     # ── 카페24 주문 자동 조회 ─────────────────────────────────
     _cf_mall = _gs('cafe24_mall_id')
@@ -996,7 +1076,8 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
         if _db_rows:
             _db_df = db_rows_to_orders_df(_db_rows)
             _db_df['플랫폼'] = _db_df['상품주문번호'].apply(
-                lambda x: '🟡 쿠팡' if '-' in str(x) else '🟢 네이버'
+                lambda x: ('🔴 11번가' if str(x).startswith('11ST_') else '🟩 G마켓' if str(x).startswith('GM_')
+                           else '🟩 옥션' if str(x).startswith('AU_') else '🟡 쿠팡' if '-' in str(x) else '🟢 네이버')
             )
             for c in ['수량','최종 상품별 총 주문금액','배송비 합계','제주/도서 추가배송비','정산예정금액']:
                 if c in _db_df.columns:
@@ -1286,13 +1367,35 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
         if '소분' in df.columns:
             _disp_base = ['소분'] + _disp_base
 
-        _naver_df = df[~df['상품주문번호'].astype(str).str.contains('-', na=False)].copy() if '상품주문번호' in df.columns else df.copy()
-        _coupang_df = df[df['상품주문번호'].astype(str).str.contains('-', na=False)].copy() if '상품주문번호' in df.columns else pd.DataFrame()
+        # 11번가(11ST_)·G마켓(GM_)·옥션(AU_)은 앞머리로 가른다 — '-'가 없어 네이버로 섞였었다
+        if '상품주문번호' in df.columns:
+            _ono_s = df['상품주문번호'].astype(str).str.strip()
+            _is_st11 = _ono_s.str.startswith('11ST_')
+            _is_esm = _ono_s.str.startswith(('GM_', 'AU_'))
+            _is_cq = _ono_s.str.contains('-', na=False) & ~_is_st11 & ~_is_esm
+            _naver_df = df[~_is_cq & ~_is_st11 & ~_is_esm].copy()
+            _coupang_df = df[_is_cq].copy()
+            _st11_df = df[_is_st11].copy()
+            _esm_df = df[_is_esm].copy()
+        else:
+            _naver_df, _coupang_df = df.copy(), pd.DataFrame()
+            _st11_df, _esm_df = pd.DataFrame(), pd.DataFrame()
 
         _nv_cnt = len(_naver_df)
         _cq_cnt_tab = len(_coupang_df)
-        _tab_labels = [f"🟢 네이버 {_nv_cnt}건", f"🟡 쿠팡 {_cq_cnt_tab}건"]
-        _tab_naver, _tab_coupang = st.tabs(_tab_labels)
+        _tab_labels = [f"🟢 네이버 {_nv_cnt}건", f"🟡 쿠팡 {_cq_cnt_tab}건",
+                       f"🔴 11번가 {len(_st11_df)}건", f"🟩 G마켓·옥션 {len(_esm_df)}건"]
+        # 채널 탭을 크게 — 이 화면의 탭에만 적용(st-key-ord_ch_tabs)
+        st.markdown(
+            "<style>.st-key-ord_ch_tabs [data-baseweb='tab-list']{gap:10px}"
+            ".st-key-ord_ch_tabs [data-baseweb='tab']{height:auto;padding:10px 20px;"
+            "border:1px solid rgba(49,51,63,.2);border-bottom:none;border-radius:10px 10px 0 0;"
+            "background:#f8f9fb}"
+            ".st-key-ord_ch_tabs [data-baseweb='tab'][aria-selected='true']{background:#fff0f0}"
+            ".st-key-ord_ch_tabs [data-baseweb='tab'] p{font-size:1.35rem;font-weight:700}</style>",
+            unsafe_allow_html=True)
+        _ord_tabs_box = st.container(key="ord_ch_tabs")
+        _tab_naver, _tab_coupang, _tab_st11, _tab_esm = _ord_tabs_box.tabs(_tab_labels)
 
         # ── 네이버 탭 ─────────────────────────────────────────────────
         with _tab_naver:
@@ -1481,6 +1584,25 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                         key="coupang_excel_dl_view",
                     )
                 st.dataframe(_prep_coupang, use_container_width=True, hide_index=True)
+
+        # ── 11번가 · G마켓/옥션 탭 ────────────────────────────────────
+        for _mtab, _mdf, _mname, _mkey in ((_tab_st11, _st11_df, '11번가', 'st11'),
+                                           (_tab_esm, _esm_df, 'G마켓·옥션', 'esm')):
+            with _mtab:
+                if _mdf.empty:
+                    st.info(f"조회된 {_mname} 주문이 없습니다. 위 **{_mname} 주문 조회** 버튼을 눌러 주세요"
+                            "(설정에 키를 넣어야 버튼이 켜집니다).")
+                    continue
+                st.caption(f"송장은 📮 **송장등록** 화면에서 택배사 파일을 올리면 {_mname}에 바로 보냅니다.")
+                _m_cols = ['상품주문번호'] + [c for c in _disp_base if c in _mdf.columns]
+                st.dataframe(_mdf[_m_cols], use_container_width=True, hide_index=True)
+                _tmp_m = io.BytesIO()
+                with pd.ExcelWriter(_tmp_m, engine='openpyxl') as _w:
+                    _mdf.to_excel(_w, index=False)
+                st.download_button(f"📥 {_mname} 주문 목록 엑셀", data=_tmp_m.getvalue(),
+                                   file_name=f"{_mkey}_orders_{order_date_str}.xlsx",
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                   key=f"{_mkey}_excel_dl_view")
 
         st.subheader("🛒 코스트코 장보기 목록")
         # 원상품번호(originalProductId) — 주문의 '상품번호'는 채널번호라 계정에 따라

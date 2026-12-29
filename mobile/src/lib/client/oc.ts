@@ -27,6 +27,17 @@ export interface OcRow {
 }
 export interface OcActive { rows: OcRow[]; deferred_cut: number; cutoff_hour: number | null; shipped_today: boolean }
 
+export interface ShipPreview {
+  naver: number; coupang: number; market: number; market_ok: number; done: number; no_trk: number;
+  naver_key: boolean; coupang_key: boolean; sendable: number;
+  combined: { order_no: string; with: string; recipient: string; product_name: string; tracking_no: string }[];
+}
+export interface ShipResult {
+  naver_ok: number; naver_fail: number; coupang_ok: number; coupang_fail: number; market_ok: number; market_fail: number;
+  done: number; errors: string[]; fails: Record<string, string>[];
+}
+type ShipRowIn = { order_no: string; tracking_no: string };
+
 const B = '/api/oc';
 export const oc = {
   status: () => call<OcStatus>('GET', `${B}/status`),
@@ -47,6 +58,9 @@ export const oc = {
     call<{ rows: Record<string, any>[] }>('GET', `${B}/search?q=${encodeURIComponent(q)}&product=${encodeURIComponent(product)}&date_from=${date_from}&date_to=${date_to}`),
   dailyDates: () => call<{ dates: { date: string; count: number }[] }>('GET', `${B}/daily`),
   daily: (d: string) => call<{ rows: { order_no: string; recipient: string; product_name: string; option_info: string; qty: number; order_amount: number; settlement: number; cost_price: number }[] }>('GET', `${B}/daily/${d}`),
+  shipPreview: (rows: ShipRowIn[]) => call<ShipPreview>('POST', `${B}/ship/preview`, { rows }),
+  ship: (rows: ShipRowIn[], courier: string, date: string, drop_combined: string[]) =>
+    call<{ job: string }>('POST', `${B}/ship`, { rows, courier, date, drop_combined, agree: true }),
   dailyDelete: (order_date: string, order_nos: string[] | null) =>
     call<{ deleted: number }>('POST', `${B}/daily/delete`, { order_date, order_nos }),
 };

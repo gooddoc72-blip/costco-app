@@ -577,7 +577,7 @@ def _fill_settlement(username, rows):
     return rows
 
 
-def ship_for_user(username, plan_u, courier, dispatched_at):
+def ship_for_user(username, plan_u, courier, dispatched_at, note='관리자 대신 발송'):
     """한 사용자의 대상건을 그 사람 스토어에 발송처리하고 dispatch_log에 남긴다.
     반환: {'naver': (성공, 실패), 'coupang': (...), 'market': (...), 'errors': [...], 'fails': [...]}"""
     from db import log_dispatch_success
@@ -630,7 +630,7 @@ def ship_for_user(username, plan_u, courier, dispatched_at):
                     res, err = naver_api.ship_orders(nvk[0], nvk[1], _items)
                     if _logatt:
                         _logatt(username, 'naver', len(_items), res, err, excluded=_unres,
-                                note='관리자 대신 발송')
+                                note=note)
                     if err:
                         out['errors'].append(f"네이버: {err}")
                     res = res or {}
@@ -663,7 +663,7 @@ def ship_for_user(username, plan_u, courier, dispatched_at):
                           for r in _src]
                 res, err = coupang_api.dispatch_orders(cpk[0], cpk[1], cpk[2], _items)
                 if _logatt:
-                    _logatt(username, 'coupang', len(_items), res, err, note='관리자 대신 발송')
+                    _logatt(username, 'coupang', len(_items), res, err, note=note)
                 if err:
                     out['errors'].append(f"쿠팡: {err}")
                 res = res or {}
@@ -682,7 +682,7 @@ def ship_for_user(username, plan_u, courier, dispatched_at):
             res, errs = _mapi.ship_market(username, _items, courier)
             if _logatt:
                 _logatt(username, 'market', len(_items), res, ' / '.join(errs) or None,
-                        note='관리자 대신 발송')
+                        note=note)
             out['errors'] += errs
             out['market'] = (int(res.get('success') or 0), int(res.get('fail') or 0))
             out['fails'] += [dict(f, 스토어='11번가·G마켓') for f in res.get('fail_items') or []]
