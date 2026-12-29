@@ -421,7 +421,7 @@ def get_dispatched_orders_with_details(username: str, dispatched_at: str,
 
 
 def search_dispatched(username: str, tokens: list, date_from: str, date_to: str,
-                      limit: int = 500) -> list:
+                      limit: int = 500, recipient: str = '') -> list:
     """기간 안 발송 기록 중 상품명·옵션·상품번호·주문번호에 단어가 **모두** 들어간 건.
 
     '이 상품 누가 보냈나'를 사용자마다 날짜를 하나씩 열지 않고 찾으려고 만든 조회
@@ -440,6 +440,7 @@ def search_dispatched(username: str, tokens: list, date_from: str, date_to: str,
             _cjoin = (" LEFT JOIN (SELECT order_no, MAX(COALESCE(costco_no,'')) AS costco_no "
                       "FROM daily_orders WHERE COALESCE(order_no,'')<>'' GROUP BY order_no) dord "
                       "ON dl.order_no = dord.order_no" if _cno else "")
+            _rcv = "COALESCE(oh.recipient, dl.recipient, '')"
             _hay = ("(COALESCE(oh.product_name, dl.product_name, '') || ' ' || "
                     "COALESCE(oh.option_info, '') || ' ' || COALESCE(oh.product_no, '') || ' ' || "
                     + _csel + " || ' ' || dl.order_no)")
@@ -452,6 +453,7 @@ def search_dispatched(username: str, tokens: list, date_from: str, date_to: str,
                       LEFT JOIN order_history oh ON dl.order_no = oh.order_no""" + _cjoin + """
                       WHERE dl.dispatched_at BETWEEN ? AND ?"""
         except Exception:
+            _rcv = "COALESCE(dl.recipient, '')"
             _hay = "(COALESCE(dl.product_name, '') || ' ' || dl.order_no)"
             sql = """SELECT dl.dispatched_at, dl.order_no, dl.tracking_no, dl.courier,
                         dl.recipient, dl.product_name, '' AS option_info, 1 AS qty, '' AS costco_no
@@ -461,6 +463,11 @@ def search_dispatched(username: str, tokens: list, date_from: str, date_to: str,
             sql += " AND LOWER(" + _hay + ") LIKE ? ESCAPE '!'"
             _t = str(t).lower().replace('!', '!!').replace('%', '!%').replace('_', '!_')
             params.append('%' + _t + '%')
+        # 받는 분 이름 — 공백을 빼고 부분일치(‘김 미진’·‘김미진’ 둘 다)
+        _rn = ''.join(str(recipient or '').split()).lower()
+        if _rn:
+            sql += " AND LOWER(REPLACE(" + _rcv + ", ' ', '')) LIKE ? ESCAPE '!'"
+            params.append('%' + _rn.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%')
         sql += " ORDER BY dl.dispatched_at DESC, dl.id DESC LIMIT ?"
         params.append(int(limit))
         return [dict(r) for r in conn.execute(sql, params).fetchall()]

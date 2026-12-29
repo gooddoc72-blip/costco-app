@@ -15,6 +15,7 @@ const day = (ago: number) =>       // 한국 날짜
 
 export default function DispatchSearchPage() {
   const [q, setQ] = useState('');
+  const [rcv, setRcv] = useState('');      // 받는 분 이름
   const [from, setFrom] = useState(() => day(30));
   const [to, setTo] = useState(() => day(0));
   const [user, setUser] = useState('');
@@ -27,11 +28,11 @@ export default function DispatchSearchPage() {
   const [rowName, setRowName] = useState('');
   const [rowDay, setRowDay] = useState('');
 
-  const run = async (q2 = q, u2 = user, f2 = from, t2 = to, k2 = kind) => {
+  const run = async (q2 = q, u2 = user, f2 = from, t2 = to, k2 = kind, r2 = rcv) => {
     const me = ++seq.current;            // 늦게 온 앞 검색 결과가 새 결과를 덮지 않게
     setLoading(true); setErr('');
     try {
-      const r = await dsearch(q2.trim(), f2, t2, u2, k2);
+      const r = await dsearch(q2.trim(), f2, t2, u2, k2, r2.trim());
       if (me === seq.current) { setRes(r); setRowName(''); setRowDay(''); }
     } catch (e: any) {
       if (me === seq.current) setErr(e.message || String(e));
@@ -60,6 +61,9 @@ export default function DispatchSearchPage() {
           <input value={q} onChange={e => setQ(e.target.value)} maxLength={80}
             placeholder="상품명 · 코스트코번호 · 네이버번호 · 주문번호"
             className="border rounded-lg px-3 py-2 text-sm flex-1 min-w-[220px]" />
+          <input value={rcv} onChange={e => setRcv(e.target.value)} maxLength={40}
+            placeholder="받는 분 이름"
+            className="border rounded-lg px-3 py-2 text-sm w-36" />
           <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="border rounded-lg px-2 py-2 text-sm" />
           <input type="date" value={to} onChange={e => setTo(e.target.value)} className="border rounded-lg px-2 py-2 text-sm" />
           <select value={user} onChange={e => pickUser(e.target.value)} className="border rounded-lg px-2 py-2 text-sm bg-white">

@@ -59,7 +59,7 @@ def summarize(hits: list, names: dict) -> dict:
 @router.get("")
 def search(q: str = Query("", max_length=80), date_from: Optional[date] = None,
            date_to: Optional[date] = None, username: str = "",
-           kind: str = "", _: dict = Depends(require_admin)):
+           kind: str = "", recipient: str = Query("", max_length=40), _: dict = Depends(require_admin)):
     d2 = date_to or date.today()
     d1 = date_from or (d2 - timedelta(days=30))
     if d1 > d2:
@@ -72,7 +72,7 @@ def search(q: str = Query("", max_length=80), date_from: Optional[date] = None,
     hits, errors, cut = [], [], []
     for u in ([username] if username else list(names)):
         try:
-            rows = search_dispatched(u, q.split(), str(d1), str(d2), limit=SCAN + 1)
+            rows = search_dispatched(u, q.split(), str(d1), str(d2), limit=SCAN + 1, recipient=recipient)
         except Exception as e:
             errors.append(f"{names.get(u, u)}: {e}")
             continue
@@ -101,5 +101,5 @@ def search(q: str = Query("", max_length=80), date_from: Optional[date] = None,
     out = summarize(hits, names)
     out['n_products'] = len(out['products'])
     out['products'] = out['products'][:200]
-    return {**out, 'q': q, 'date_from': str(d1), 'date_to': str(d2), 'total': len(hits),
+    return {**out, 'q': q, 'recipient': recipient, 'date_from': str(d1), 'date_to': str(d2), 'total': len(hits),
             'rows': rows, 'kinds': kinds, 'n_all': n_all, 'kind': kind, 'names': names, 'errors': errors, 'cut': cut}

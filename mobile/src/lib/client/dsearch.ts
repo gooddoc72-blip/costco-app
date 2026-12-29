@@ -17,5 +17,5 @@ export interface DsResult {
   kinds: { key: string; label: string; n: number }[]; n_all: number; kind: string;
   names: Record<string, string>; errors: string[]; cut: string[];
 }
-export const dsearch = (q: string, from: string, to: string, username: string, kind = '') =>
-  call<DsResult>('GET', `/api/dsearch?${new URLSearchParams({ q, date_from: from, date_to: to, username, kind })}`);
+export const dsearch = (q: string, from: string, to: string, username: string, kind = '', recipient = '') =>
+  call<DsResult>('GET', `/api/dsearch?${new URLSearchParams({ q, date_from: from, date_to: to, username, kind, recipient })}`);
