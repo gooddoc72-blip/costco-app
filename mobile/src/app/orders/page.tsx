@@ -15,7 +15,8 @@ import { num } from '@/lib/fmt';
 import OcTools from '@/components/orders/OcTools';
 
 const kst = (days = 0) => new Date(Date.now() + 9 * 3600e3 - days * 864e5).toISOString().slice(0, 10);
-const PLAT: Record<string, string> = { naver: '🟢 네이버', coupang: '🟡 쿠팡', cafe24: '🔵 카페24' };
+const PLAT: Record<string, string> = { naver: '🟢 네이버', coupang: '🟡 쿠팡', cafe24: '🔵 카페24', st11: '🔴 11번가', esm: '🟩 G마켓·옥션' };
+const ROW_ICON: Record<string, string> = { naver: '🟢', coupang: '🟡', st11: '🔴', gmarket: '🟩', auction: '🟥' };
 
 export default function OrdersPage() {
   const [st, setSt] = useState<OcStatus | null>(null);
@@ -73,12 +74,14 @@ function CollectPanel({ st, inclAfter, setInclAfter, onErr, onDone, onMsg }: {
   onErr: (s: string) => void; onDone: (r: OcResult, label: string) => void; onMsg: (s: string) => void;
 }) {
   const tabs = ([...(st.naver ? ['naver'] : []), ...(st.coupang ? ['coupang'] : []),
-    ...(st.cafe24 ? ['cafe24'] : []), 'excel']) as (Platform | 'excel')[];
+    ...(st.cafe24 ? ['cafe24'] : []), ...(st.st11 ? ['st11'] : []), ...(st.esm ? ['esm'] : []),
+    'excel']) as (Platform | 'excel')[];
   const [tab, setTab] = useState<Platform | 'excel'>(tabs[0]);
   const [from, setFrom] = useState(kst(2));
   const [to, setTo] = useState(kst(0));
   const [nvStatus, setNvStatus] = useState('PAYED');
   const [cpStatus, setCpStatus] = useState('ALL');
+  const [esmStatus, setEsmStatus] = useState('1');
   const [inclPrev, setInclPrev] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
   const [pw, setPw] = useState('');
@@ -86,7 +89,7 @@ function CollectPanel({ st, inclAfter, setInclAfter, onErr, onDone, onMsg }: {
   const [busy, setBusy] = useState('');
 
   useEffect(() => {      // 플랫폼마다 기본 기간이 다르다(Streamlit과 같게)
-    setFrom(kst(tab === 'coupang' ? 30 : tab === 'cafe24' ? 14 : 2)); setTo(kst(0));
+    setFrom(kst(tab === 'coupang' ? 30 : tab === 'cafe24' || tab === 'st11' || tab === 'esm' ? 14 : 2)); setTo(kst(0));
   }, [tab]);
 
   const run = async () => {
@@ -100,7 +103,7 @@ function CollectPanel({ st, inclAfter, setInclAfter, onErr, onDone, onMsg }: {
       } else {
         job = (await oc.collect({
           platform: tab, date_from: from, date_to: to,
-          status: tab === 'naver' ? nvStatus : tab === 'coupang' ? cpStatus : '',
+          status: tab === 'naver' ? nvStatus : tab === 'coupang' ? cpStatus : tab === 'esm' ? esmStatus : '',
           incl_prev: inclPrev, incl_after_cutoff: inclAfter,
         })).job;
       }
@@ -120,6 +123,8 @@ function CollectPanel({ st, inclAfter, setInclAfter, onErr, onDone, onMsg }: {
         ))}
       </div>
       {!st.naver && <div className="text-xs text-gray-500">💡 설정에서 네이버 API 키를 등록하면 네이버 주문을 자동으로 가져옵니다.</div>}
+      {tab === 'st11' && <div className="text-xs text-gray-500">11번가 결제완료(발주확인 전) 주문을 가져옵니다. 정산예정금액은 수수료율로 어림합니다. 발송처리는 11번가 셀러오피스에서 하세요.</div>}
+      {tab === 'esm' && <div className="text-xs text-gray-500">G마켓·옥션은 조회 한 번에 5초씩 걸립니다(ESM 제한). 발송처리는 ESM PLUS에서 하세요.</div>}
       {tab === 'cafe24' && !st.cafe24_auth && <div className="text-xs text-orange-700">카페24 인증 전입니다 — 설정 › 카페24 연동 › 카페24 인증하기를 먼저 하세요.</div>}
 
       {tab !== 'excel' ? (
@@ -136,7 +141,13 @@ function CollectPanel({ st, inclAfter, setInclAfter, onErr, onDone, onMsg }: {
                 <option value="ALL">신규 + 상품준비중</option><option value="ACCEPT">결제완료(신규)</option><option value="INSTRUCT">상품준비중</option>
               </select></label>
           )}
-          <label className="text-xs text-gray-500">{tab === 'naver' ? '결제일 시작' : '시작일'}<br />
+          {tab === 'esm' && (
+            <label className="text-xs text-gray-500">G마켓·옥션 상태<br />
+              <select value={esmStatus} onChange={e => setEsmStatus(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm">
+                <option value="1">결제완료(주문확인 전)</option><option value="2">배송준비중(주문확인 후)</option><option value="ALL">둘 다</option>
+              </select></label>
+          )}
+          <label className="text-xs text-gray-500">{tab === 'naver' || tab === 'esm' ? '결제일 시작' : '시작일'}<br />
             <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm" /></label>
           <label className="text-xs text-gray-500">끝<br />
             <input type="date" value={to} onChange={e => setTo(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm" /></label>
@@ -171,7 +182,7 @@ function ActiveList({ act, loading, recent, inclAfter, naver, onErr, onMsg, relo
   act: OcActive | null; loading: boolean; recent: Set<string>; inclAfter: boolean; naver: boolean;
   onErr: (s: string) => void; onMsg: (s: string) => void; reload: () => void;
 }) {
-  const [plat, setPlat] = useState<'' | 'naver' | 'coupang'>('');
+  const [plat, setPlat] = useState<'' | 'naver' | 'coupang' | 'st11' | 'gmarket' | 'auction'>('');
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [date, setDate] = useState(kst(0));
   const [alsoDaily, setAlsoDaily] = useState(false);
@@ -217,7 +228,8 @@ function ActiveList({ act, loading, recent, inclAfter, naver, onErr, onMsg, relo
         <div className="text-sm font-bold">📦 {act?.shipped_today ? '오늘 발송한 주문' : '미발송 주문'} {act ? `${act.rows.length}건` : ''}</div>
         {loading && <span className="text-xs text-gray-400">불러오는 중…</span>}
         <div className="flex gap-1 ml-auto text-xs">
-          {([['', '전체'], ['naver', '네이버'], ['coupang', '쿠팡']] as const).map(([k, l]) => (
+          {([['', '전체'], ['naver', '네이버'], ['coupang', '쿠팡'], ['st11', '11번가'], ['gmarket', 'G마켓'], ['auction', '옥션']] as const)
+            .filter(([k]) => !k || k === 'naver' || k === 'coupang' || (act?.rows || []).some(r => r.platform === k)).map(([k, l]) => (
             <button key={k} onClick={() => setPlat(k)} className={clsx('px-2 py-1 rounded', plat === k ? 'bg-gray-800 text-white' : 'bg-gray-100')}>{l}</button>
           ))}
         </div>
@@ -255,7 +267,7 @@ function ActiveList({ act, loading, recent, inclAfter, naver, onErr, onMsg, relo
             <input type="checkbox" className="mt-1" checked={sel.has(r.order_no)}
               onChange={e => setSel(s => { const n = new Set(s); e.target.checked ? n.add(r.order_no) : n.delete(r.order_no); return n; })} />
             <div className="min-w-0 flex-1">
-              <div className="leading-snug">{r.platform === 'coupang' ? '🟡' : '🟢'} {r.product_name}
+              <div className="leading-snug">{ROW_ICON[r.platform] || '🟢'} {r.product_name}
                 {r.option_info && <span className="text-xs text-gray-400"> · {r.option_info}</span>}</div>
               <div className="text-xs text-gray-500 flex flex-wrap gap-x-2">
                 <span>{r.recipient}</span><span>×{r.qty}</span><span>결제 {r.pay_day}</span>

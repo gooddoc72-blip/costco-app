@@ -56,6 +56,30 @@ export default function SettingsPage() {
           </div>
         </Section>
 
+        <Section icon={<Key size={18} />} title="11번가 오픈API (주문 수집)">
+          <div className="space-y-2 text-sm">
+            <Field label="오픈API 키" type="password"
+              value={s.data.st11ApiKey} onChange={v => s.update('st11ApiKey', String(v))} />
+            <Field label="판매 수수료율 % (정산예정금액 어림, 비우면 13)"
+              value={s.data.st11FeeRate} onChange={v => s.update('st11FeeRate', String(v))} />
+            <p className="text-xs text-gray-500">11번가 셀러오피스 › 오픈API 센터에서 키를 받고, 호출 IP에 코코비즈 서버 IP 15.164.36.30을 넣으세요.</p>
+          </div>
+        </Section>
+
+        <Section icon={<Key size={18} />} title="G마켓·옥션 ESM API (주문 수집)">
+          <div className="space-y-2 text-sm">
+            <Field label="ESM 마스터 ID"
+              value={s.data.esmMasterId} onChange={v => s.update('esmMasterId', String(v))} />
+            <Field label="Secret Key" type="password"
+              value={s.data.esmApiKey} onChange={v => s.update('esmApiKey', String(v))} />
+            <Field label="G마켓 판매자 ID (없으면 비움)"
+              value={s.data.esmGmarketId} onChange={v => s.update('esmGmarketId', String(v))} />
+            <Field label="옥션 판매자 ID (없으면 비움)"
+              value={s.data.esmAuctionId} onChange={v => s.update('esmAuctionId', String(v))} />
+            <p className="text-xs text-gray-500">ESM API 사용 신청(etapihelp@gmail.com) 승인 후 받은 Secret Key를 넣으세요.</p>
+          </div>
+        </Section>
+
         <Section icon={<MessageCircle size={18} />} title="알림 (카톡 · 텔레그램)">
           <div className="space-y-2 text-sm">
             <Field label="카카오 REST API 키"

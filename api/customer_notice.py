@@ -25,7 +25,9 @@ def _row(r):
         raw = {}
     ono = str(r.get("order_no") or "")
     return {
-        "order_no": ono, "platform": "coupang" if "-" in ono else "naver",
+        "order_no": ono,
+        "platform": ("st11" if ono.startswith("11ST_") else "gmarket" if ono.startswith("GM_")
+                     else "auction" if ono.startswith("AU_") else "coupang" if "-" in ono else "naver"),
         "recipient": r.get("recipient") or raw.get("수취인명") or "",
         "phone": str(raw.get("수취인연락처1") or raw.get("수취인연락처2") or ""),
         "product_name": r.get("product_name") or "", "qty": int(r.get("qty") or 1),

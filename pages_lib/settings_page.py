@@ -120,6 +120,28 @@ def _render_settings_content(USERNAME: str, _gs, IS_ADMIN: bool = False):
             else:
                 st.error(f"❌ {msg}")
 
+    # ── 11번가 · G마켓/옥션 (주문 수집) ─────────────────────
+    st.divider()
+    st.subheader("🔴 11번가 · 🟩 G마켓/옥션 — 주문 수집")
+    st.caption("키를 넣으면 📋 일일 주문 수집(/m/orders)에 11번가·G마켓·옥션 탭이 생깁니다. "
+               "발송처리는 각 판매자센터에서 합니다.")
+    e1, e2 = st.columns(2)
+    _st11_key = e1.text_input("11번가 오픈API 키", value=_gs('st11_api_key'), type="password", key="st11_key_in")
+    _st11_fee = e2.text_input("11번가 수수료율 % (정산 어림, 비우면 13)", value=_gs('st11_fee_rate'), key="st11_fee_in")
+    st.caption("11번가 셀러오피스 › 오픈API 센터에서 발급. 호출 IP에 코코비즈 서버 IP 15.164.36.30을 넣으세요.")
+    g1, g2 = st.columns(2)
+    _esm_mid = g1.text_input("ESM 마스터 ID", value=_gs('esm_master_id'), key="esm_mid_in")
+    _esm_key = g2.text_input("ESM Secret Key", value=_gs('esm_api_key'), type="password", key="esm_key_in")
+    g3, g4 = st.columns(2)
+    _esm_gid = g3.text_input("G마켓 판매자 ID (없으면 비움)", value=_gs('esm_gmarket_id'), key="esm_gid_in")
+    _esm_aid = g4.text_input("옥션 판매자 ID (없으면 비움)", value=_gs('esm_auction_id'), key="esm_aid_in")
+    st.caption("ESM API는 etapihelp@gmail.com 사용 신청 → 승인 후 Secret Key를 받습니다.")
+    if st.button("11번가·G마켓 키 저장", key="save_market_keys"):
+        for _k, _v in (('st11_api_key', _st11_key), ('st11_fee_rate', _st11_fee), ('esm_master_id', _esm_mid),
+                       ('esm_api_key', _esm_key), ('esm_gmarket_id', _esm_gid), ('esm_auction_id', _esm_aid)):
+            set_setting(USERNAME, _k, (_v or '').strip())
+        st.success("✅ 저장했습니다. 📋 일일 주문 수집 화면에서 조회해 보세요.")
+
     # ── 카카오톡 알림 ─────────────────────────────────────
     st.divider()
     st.subheader("📱 카카오톡 알림")

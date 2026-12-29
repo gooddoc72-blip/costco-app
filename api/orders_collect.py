@@ -56,7 +56,7 @@ def status(user: dict = Depends(require_login)):
 
 
 class CollectReq(BaseModel):
-    platform: str                       # naver | coupang | cafe24
+    platform: str                       # naver | coupang | cafe24 | st11 | esm
     date_from: str
     date_to: str
     status: str = ""
@@ -75,6 +75,12 @@ def collect(req: CollectReq, user: dict = Depends(require_login)):
                                             req.incl_after_cutoff, log=log)
     elif req.platform == 'cafe24':
         fn = lambda log: oc.collect_cafe24(u, req.date_from, req.date_to, log=log)  # noqa: E731
+    elif req.platform == 'st11':
+        fn = lambda log: oc.collect_st11(u, req.date_from, req.date_to,  # noqa: E731
+                                         req.incl_after_cutoff, log=log)
+    elif req.platform == 'esm':
+        fn = lambda log: oc.collect_esm(u, req.date_from, req.date_to, req.status or '1',  # noqa: E731
+                                        req.incl_after_cutoff, log=log)
     else:
         raise HTTPException(status_code=400, detail="알 수 없는 플랫폼입니다")
     return _start(user, fn)

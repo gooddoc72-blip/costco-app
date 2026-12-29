@@ -14,6 +14,12 @@ export interface SettingsForm {
   coupangAccessKey: string;
   coupangSecretKey: string;
   coupangVendorId: string;
+  st11ApiKey: string;
+  st11FeeRate: string;
+  esmMasterId: string;
+  esmApiKey: string;
+  esmGmarketId: string;
+  esmAuctionId: string;
   kakaoApiKey: string;
   kakaoAccessToken: string;
   telegramToken: string;
@@ -26,6 +32,7 @@ const EMPTY: SettingsForm = {
   naverApiClientId: '', naverApiClientSecret: '',
   naverOpenApiClientId: '', naverOpenApiClientSecret: '',
   coupangAccessKey: '', coupangSecretKey: '', coupangVendorId: '',
+  st11ApiKey: '', st11FeeRate: '', esmMasterId: '', esmApiKey: '', esmGmarketId: '', esmAuctionId: '',
   kakaoApiKey: '', kakaoAccessToken: '',
   telegramToken: '', telegramChatId: '',
 };

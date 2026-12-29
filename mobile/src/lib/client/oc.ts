@@ -5,10 +5,10 @@
  */
 import { call } from './billing';
 
-export type Platform = 'naver' | 'coupang' | 'cafe24';
+export type Platform = 'naver' | 'coupang' | 'cafe24' | 'st11' | 'esm';
 
 export interface OcStatus {
-  naver: boolean; coupang: boolean; cafe24: boolean; cafe24_auth: boolean;
+  naver: boolean; coupang: boolean; cafe24: boolean; cafe24_auth: boolean; st11?: boolean; esm?: boolean;
   cutoff_hour: number | null; last_sync: string; shipping_cost: number; box_cost: number;
   excel_password_set: boolean;
 }
@@ -21,7 +21,7 @@ export interface OcResult {
 }
 export interface OcJob<T> { running: boolean; lines: string[]; result: T | null; error: string; started: string }
 export interface OcRow {
-  order_no: string; platform: 'naver' | 'coupang'; recipient: string; buyer: string; product_name: string;
+  order_no: string; platform: 'naver' | 'coupang' | 'st11' | 'gmarket' | 'auction'; recipient: string; buyer: string; product_name: string;
   product_no: string; option_info: string; qty: number; amount: number; shipping_fee: number;
   settlement: number; pay_day: string; ordered_at: string; status: string; cost: number; split_qty: number;
 }

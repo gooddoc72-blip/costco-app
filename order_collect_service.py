@@ -73,6 +73,9 @@ def status(username):
         'coupang': bool(s.get('coupang_access_key') and s.get('coupang_secret_key') and s.get('coupang_vendor_id')),
         'cafe24': bool(s.get('cafe24_mall_id') and s.get('cafe24_client_id')),
         'cafe24_auth': bool(s.get('cafe24_access_token')),
+        'st11': bool(s.get('st11_api_key')),
+        'esm': bool(s.get('esm_master_id') and s.get('esm_api_key')
+                    and (s.get('esm_gmarket_id') or s.get('esm_auction_id'))),
         'cutoff_hour': get_order_cutoff_hour(username),
         'last_sync': str(s.get('last_order_sync') or '')[:16].replace('T', ' '),
         'shipping_cost': ship, 'box_cost': box,
@@ -267,6 +270,62 @@ def collect_cafe24(username, date_from, date_to, log=lambda m: None):
     return out
 
 
+def _collect_market(username, rows, err, incl_after_cutoff, log):
+    """11번가·G마켓/옥션 조회 결과 저장 — 쿠팡 수집과 같은 흐름(마감시각·제외 목록·이력 저장)."""
+    from services import get_order_cutoff_hour, split_orders_by_cutoff, process_and_save_orders
+    out = {'warnings': [], 'errors': [], 'fetched': len(rows or []), 'deferred_cut': 0, 'order_nos': []}
+    if err:
+        (out['warnings'] if rows else out['errors']).append(err)
+    cut = get_order_cutoff_hour(username)
+    if rows and cut is not None and not incl_after_cutoff:
+        rows, deferred = split_orders_by_cutoff(rows, cut)
+        out['deferred_cut'] = len(deferred)
+    if not rows:
+        return out
+    df = _num(pd.DataFrame(rows))
+    df, out['excluded'] = _drop_excluded(username, df)
+    if df.empty:
+        return out
+    ship, box = _costs(username)
+    r = process_and_save_orders(username, df, _today(), ship, box, save_history=True, save_daily=False)
+    out.update({'history': r.get('history', 0), 'fee_updates': r.get('fee_updates', 0),
+                'sale_updates': r.get('sale_updates', 0),
+                'order_nos': df['상품주문번호'].astype(str).tolist()})
+    if r.get('error_orders'):
+        out['errors'].append(f"매입가 계산 일부 실패: {r['error_orders']}")
+    log("완료")
+    return out
+
+
+def collect_st11(username, date_from, date_to, incl_after_cutoff=False, log=lambda m: None):
+    """11번가 결제완료(발주확인 전) 주문 수집. 정산예정금액은 수수료율(설정 st11_fee_rate, 기본 13%)로 어림."""
+    import market_orders_api as mk
+    s = _settings(username)
+    if not s.get('st11_api_key'):
+        raise ValueError('설정에서 11번가 오픈API 키를 먼저 등록하세요.')
+    try:
+        fee = float(s.get('st11_fee_rate') or 13)
+    except (TypeError, ValueError):
+        fee = 13.0
+    log(f"11번가 주문 조회 중… ({date_from} ~ {date_to})")
+    rows, err = mk.st11_get_orders(s['st11_api_key'], date_from, date_to, fee_rate=fee, log=log)
+    return _collect_market(username, rows, err and f"11번가 조회: {err}", incl_after_cutoff, log)
+
+
+def collect_esm(username, date_from, date_to, status_type='1', incl_after_cutoff=False, log=lambda m: None):
+    """G마켓·옥션(ESM) 주문 수집. status_type '1'=결제완료 · '2'=배송준비중 · 'ALL'=둘 다."""
+    import market_orders_api as mk
+    s = _settings(username)
+    mid, key = s.get('esm_master_id'), s.get('esm_api_key')
+    gid, aid = (s.get('esm_gmarket_id') or '').strip(), (s.get('esm_auction_id') or '').strip()
+    if not (mid and key and (gid or aid)):
+        raise ValueError('설정에서 ESM 마스터ID·Secret Key·G마켓/옥션 판매자ID를 먼저 등록하세요.')
+    stt = 0 if str(status_type).upper() == 'ALL' else (int(status_type) if str(status_type).isdigit() else 1)
+    log(f"G마켓·옥션 주문 조회 중… ({date_from} ~ {date_to}) — 조회 한 번에 5초씩 걸립니다")
+    rows, err = mk.esm_get_orders(mid, key, gid, aid, date_from, date_to, order_status=stt, log=log)
+    return _collect_market(username, rows, err and f"G마켓·옥션 조회: {err}", incl_after_cutoff, log)
+
+
 #: 엑셀 필수 열 — order_upload_page.EXTRACT_COLS(결제일은 옛 엑셀 호환으로 선택)
 EXTRACT_COLS = ['수취인명', '상품명', '옵션정보', '수량', '최종 상품별 총 주문금액', '배송비 합계',
                 '제주/도서 추가배송비', '정산예정금액']
@@ -314,8 +373,9 @@ def collect_excel(username, files, password='', order_date='', incl_after_cutoff
 
 # ── 미발송 주문 ─────────────────────────────────────────────
 def _platform(ono):
+    import market_orders_api as mk
     o = str(ono or '')
-    return 'coupang' if '-' in o else 'naver'
+    return mk.platform_of(o) or ('coupang' if '-' in o else 'naver')
 
 
 def active(username, incl_after_cutoff=False):

@@ -491,6 +491,8 @@ def ship_plan(by_user):
             if o in _done:
                 done += 1
                 continue
+            if o.startswith(('11ST_', 'GM_', 'AU_')):
+                continue          # 11번가·G마켓·옥션은 스토어 송장 전송 대상 아님(판매자센터에서 직접)
             if not str(r.get('tracking_no') or '').strip():
                 no_trk += 1
                 continue

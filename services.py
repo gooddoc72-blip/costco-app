@@ -1643,6 +1643,10 @@ def sync_active_order_status(username, client_id, client_secret):
     err = None
 
     # 플랫폼 분리: 쿠팡 주문번호는 '-' 포함(orderId-vendorItemId), 네이버는 미포함
+    #   11번가·G마켓·옥션(11ST_/GM_/AU_)은 네이버·쿠팡 어느 쪽에도 묻지 않는다
+    #   (네이버에 남의 번호를 섞으면 조회가 통째로 실패할 수 있다).
+    _MK = ('11ST_', 'GM_', 'AU_')
+    active = [r for r in active if not str(r.get('order_no') or '').startswith(_MK)]
     naver_active   = [r for r in active if r.get('order_no') and '-' not in str(r['order_no'])]
     coupang_active = [r for r in active if r.get('order_no') and '-' in str(r['order_no'])]
 
