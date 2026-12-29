@@ -575,7 +575,7 @@ _pages = {
     "운영": [
         st.Page(run_home,         title="홈",          icon=":material/home:", default=True),
         st.Page(run_order_upload, title="일일 주문 수집", icon=":material/receipt_long:"),
-        st.Page(run_tracking,     title="송장번호",    icon=":material/local_shipping:"),
+        st.Page(run_tracking,     title="송장등록",    icon=":material/local_shipping:"),
         st.Page(run_profit_calc,  title="수익 계산",   icon=":material/payments:"),
         st.Page(run_margin_calc,  title="마진계산기",  icon=":material/percent:"),
         st.Page(run_settlement_match, title="정산 매칭", icon=":material/account_balance_wallet:"),

@@ -17,7 +17,7 @@ export default function TrackingPage() {
 
   return (
     <>
-      <Header title="📮 송장번호 등록" subtitle="일괄발송 → dispatch_log 저장" />
+      <Header title="📮 송장등록" subtitle="일괄발송 → dispatch_log 저장" />
       <main className="px-4 pt-4 pb-32 space-y-4">
 
         <section className="bg-white rounded-xl p-4 shadow-sm border space-y-3">

@@ -1440,7 +1440,8 @@ def dispatch_consumption(dispatch_date, receipt_nos, matched_keys=None, users=No
             _mk |= {(_norm(r[0]), _norm(r[1])) for r in _c.execute(
                 "SELECT seller, order_no FROM inventory_moves WHERE owner=seller "
                 "AND COALESCE(is_cross,0)=0 AND order_no<>'' "
-                "AND platform IN ('naver','coupang','upload','manual','reconcile')")}
+                "AND platform IN ('naver','coupang','upload','manual','reconcile',"
+                "'st11','gmarket','auction')")}
         except Exception:
             pass
         _c.close()

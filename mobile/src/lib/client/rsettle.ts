@@ -119,7 +119,7 @@ export const rsettle = {
 // ── 발송 파일 ──
 export interface DispUnknown { idx: number; row: number; order_no: string; recipient: string; product_name: string;
   qty: number; tracking_no: string; dispatched_at: string; sender: string; why: string; pre: string }
-export interface DispShip { username: string; naver: number; coupang: number; done: number; no_trk: number;
+export interface DispShip { username: string; naver: number; coupang: number; market?: number; done: number; no_trk: number;
   naver_key: boolean; coupang_key: boolean; state: string; sendable: number }
 export interface DispSummary { users: { username: string; count: number; same: number; other: number; new: number }[];
   other_dates: { date: string; count: number }[]; total: number; new_total: number; ship: DispShip[] }
@@ -134,6 +134,7 @@ export interface DispPreview {
 export interface DispSaveRes { saved: Record<string, number>; total: number; skipped: number; moved?: number; bad?: number;
   detail: Record<string, string>[] }
 export interface ShipRes { [u: string]: { naver_ok: number; naver_fail: number; coupang_ok: number; coupang_fail: number;
+  market_ok?: number; market_fail?: number;
   errors: string[]; fails: Record<string, string>[] } }
 export interface Job<T> { running: boolean; lines: string[]; error: string; started: string; result: T | null }
 

@@ -493,6 +493,17 @@ def _store_keys(username):
     return (nv if all(nv) else None), (cp if all(cp) else None)
 
 
+def _market_key_ok(username):
+    """{'st11': 11번가 키 있음?, 'esm': G마켓·옥션 키 있음?}"""
+    try:
+        from db import get_all_settings
+        from market_orders_api import market_keys
+        _st, _esm = market_keys(get_all_settings(username) or {})
+        return {'st11': bool(_st), 'esm': bool(_esm)}
+    except Exception:
+        return {'st11': False, 'esm': False}
+
+
 def store_dispatched(username, order_nos):
     """이미 스토어(네이버·쿠팡)로 발송처리된 주문번호. 관리자 업로드 기록(upload)은 아니다."""
     from db import get_user_db
@@ -505,7 +516,8 @@ def store_dispatched(username, order_nos):
         for i in range(0, len(_nos), 900):
             _ch = _nos[i:i + 900]
             for (o,) in conn.execute(
-                    "SELECT order_no FROM dispatch_log WHERE platform IN ('naver','coupang') "
+                    "SELECT order_no FROM dispatch_log WHERE platform IN "
+                    "('naver','coupang','st11','gmarket','auction') "
                     "AND order_no IN (%s)" % ",".join("?" * len(_ch)), _ch):
                 out.add(str(o))
         conn.close()
@@ -516,11 +528,12 @@ def store_dispatched(username, order_nos):
 
 def ship_plan(by_user):
     """사용자별 스토어 발송 대상 — {username: {'naver': [...], 'coupang': [...],
-    'done': n, 'no_trk': n, 'keys': (네이버키?, 쿠팡키?)}}"""
+    'market': [...11번가·G마켓·옥션], 'done': n, 'no_trk': n, 'keys': (네이버키?, 쿠팡키?),
+    'market_ok': 키 있는 market 건수}}"""
     plan = {}
     for u, rows in (by_user or {}).items():
         _done = store_dispatched(u, [r.get('order_no') for r in rows])
-        nv, cp, done, no_trk, seen = [], [], 0, 0, set()
+        nv, cp, mk, done, no_trk, seen = [], [], [], 0, 0, set()
         for r in rows:
             o = str(r.get('order_no') or '').strip()
             if not o or o.startswith(('NO-', 'STOCKIN-')) or o in seen or r.get('_saved'):
@@ -529,15 +542,19 @@ def ship_plan(by_user):
             if o in _done:
                 done += 1
                 continue
-            if o.startswith(('11ST_', 'GM_', 'AU_')):
-                continue          # 11번가·G마켓·옥션은 스토어 송장 전송 대상 아님(판매자센터에서 직접)
             if not str(r.get('tracking_no') or '').strip():
                 no_trk += 1
                 continue
+            if o.startswith(('11ST_', 'GM_', 'AU_')):
+                mk.append(r)      # 11번가·G마켓·옥션 — 그 사람 키로 보낸다
+                continue
             (cp if '-' in o else nv).append(r)
         _k = _store_keys(u)
-        plan[u] = {'naver': nv, 'coupang': cp, 'done': done, 'no_trk': no_trk,
-                   'keys': (bool(_k[0]), bool(_k[1]))}
+        _mko = _market_key_ok(u) if mk else {'st11': False, 'esm': False}
+        _mk_ok = sum(1 for r in mk if (_mko['st11'] if str(r['order_no']).startswith('11ST_')
+                                       else _mko['esm']))
+        plan[u] = {'naver': nv, 'coupang': cp, 'market': mk, 'done': done, 'no_trk': no_trk,
+                   'keys': (bool(_k[0]), bool(_k[1])), 'market_ok': _mk_ok}
     return plan
 
 
@@ -562,9 +579,9 @@ def _fill_settlement(username, rows):
 
 def ship_for_user(username, plan_u, courier, dispatched_at):
     """한 사용자의 대상건을 그 사람 스토어에 발송처리하고 dispatch_log에 남긴다.
-    반환: {'naver': (성공, 실패), 'coupang': (...), 'errors': [...], 'fails': [...]}"""
+    반환: {'naver': (성공, 실패), 'coupang': (...), 'market': (...), 'errors': [...], 'fails': [...]}"""
     from db import log_dispatch_success
-    out = {'naver': (0, 0), 'coupang': (0, 0), 'errors': [], 'fails': []}
+    out = {'naver': (0, 0), 'coupang': (0, 0), 'market': (0, 0), 'errors': [], 'fails': []}
     nvk, cpk = _store_keys(username)
     try:
         from pages_lib.tracking_page import _log_dispatch_attempt as _logatt
@@ -656,13 +673,33 @@ def ship_for_user(username, plan_u, courier, dispatched_at):
                     _log_rows(_src, res['success_order_ids'], 'coupang')
             except Exception as e:
                 out['errors'].append(f"쿠팡 처리 오류: {e}")
+    # 11번가·G마켓·옥션
+    if plan_u.get('market'):
+        try:
+            import market_orders_api as _mapi
+            _src = plan_u['market']
+            _items = [{'order_no': r['order_no'], 'tracking_no': r.get('tracking_no')} for r in _src]
+            res, errs = _mapi.ship_market(username, _items, courier)
+            if _logatt:
+                _logatt(username, 'market', len(_items), res, ' / '.join(errs) or None,
+                        note='관리자 대신 발송')
+            out['errors'] += errs
+            out['market'] = (int(res.get('success') or 0), int(res.get('fail') or 0))
+            out['fails'] += [dict(f, 스토어='11번가·G마켓') for f in res.get('fail_items') or []]
+            _ok = res.get('success_order_ids') or []
+            for _pl in ('st11', 'gmarket', 'auction'):
+                _ids = [o for o in _ok if _mapi.platform_of(o) == _pl]
+                if _ids:
+                    _log_rows(_src, _ids, _pl)
+        except Exception as e:
+            out['errors'].append(f"11번가·G마켓 처리 오류: {e}")
     return out
 
 
 def _render_store_ship(st, pd, dmap, by_user, d_day):
     """사용자를 골라 그 사람 스토어에 대신 발송처리."""
     st.markdown("#### 🚀 스토어 발송처리 — 관리자가 대신")
-    st.caption("파일의 송장번호를 **각 사용자의 네이버·쿠팡 스토어에 등록**합니다. "
+    st.caption("파일의 송장번호를 **각 사용자의 네이버·쿠팡·11번가·G마켓 스토어에 등록**합니다. "
                "사용자가 따로 발송처리하지 않아도 됩니다. 이미 스토어로 발송처리된 주문은 "
                "빼고 보냅니다. **고른 사용자만** 처리됩니다.")
     _res = st.session_state.pop('_du_ship_res', None)
@@ -670,9 +707,11 @@ def _render_store_ship(st, pd, dmap, by_user, d_day):
         _rt = [{'사용자': dmap.get(u, u),
                 '네이버 성공': r['naver'][0], '네이버 실패': r['naver'][1],
                 '쿠팡 성공': r['coupang'][0], '쿠팡 실패': r['coupang'][1],
+                '11번가·G마켓 성공': r.get('market', (0, 0))[0],
+                '11번가·G마켓 실패': r.get('market', (0, 0))[1],
                 '메모': ' / '.join(r['errors'])[:200]} for u, r in _res.items()]
-        _okn = sum(x['네이버 성공'] + x['쿠팡 성공'] for x in _rt)
-        _ngn = sum(x['네이버 실패'] + x['쿠팡 실패'] for x in _rt)
+        _okn = sum(x['네이버 성공'] + x['쿠팡 성공'] + x['11번가·G마켓 성공'] for x in _rt)
+        _ngn = sum(x['네이버 실패'] + x['쿠팡 실패'] + x['11번가·G마켓 실패'] for x in _rt)
         (st.success if _okn and not _ngn else st.warning)(
             f"🚀 발송처리 결과 — 성공 {_okn}건 · 실패 {_ngn}건")
         st.dataframe(pd.DataFrame(_rt), use_container_width=True, hide_index=True)
@@ -683,7 +722,8 @@ def _render_store_ship(st, pd, dmap, by_user, d_day):
     plan = ship_plan(by_user)
     if not plan:
         return
-    _us = sorted(plan, key=lambda u: -(len(plan[u]['naver']) + len(plan[u]['coupang'])))
+    _us = sorted(plan, key=lambda u: -(len(plan[u]['naver']) + len(plan[u]['coupang'])
+                                       + len(plan[u]['market'])))
 
     def _state(p):
         _m = []
@@ -691,20 +731,24 @@ def _render_store_ship(st, pd, dmap, by_user, d_day):
             _m.append('⚠️ 네이버 키 없음')
         if p['coupang'] and not p['keys'][1]:
             _m.append('⚠️ 쿠팡 키 없음')
-        return ' · '.join(_m) or ('✅ 보낼 수 있음' if (p['naver'] or p['coupang'])
+        if len(p['market']) > p['market_ok']:
+            _m.append('⚠️ 11번가·G마켓 키 없음')
+        return ' · '.join(_m) or ('✅ 보낼 수 있음' if (p['naver'] or p['coupang'] or p['market'])
                                   else '보낼 건 없음')
     _rows = [{'선택': False,
               '사용자': (f"{dmap.get(u, u)} ({u})" if dmap.get(u, u) != u else u),
               '네이버': len(plan[u]['naver']), '쿠팡': len(plan[u]['coupang']),
+              '11번가·G마켓': len(plan[u]['market']),
               '이미 발송처리됨': plan[u]['done'], '송장 없음': plan[u]['no_trk'],
               '상태': _state(plan[u])} for u in _us]
     _ed = st.data_editor(pd.DataFrame(_rows), use_container_width=True, hide_index=True,
                          key=f"du_ship_pick_{d_day}",
-                         disabled=['사용자', '네이버', '쿠팡', '이미 발송처리됨', '송장 없음', '상태'],
+                         disabled=['사용자', '네이버', '쿠팡', '11번가·G마켓', '이미 발송처리됨', '송장 없음', '상태'],
                          column_config={'선택': st.column_config.CheckboxColumn('선택')})
     _pick = [_us[i] for i, r in enumerate(_ed.to_dict('records')) if r.get('선택')]
     _n = sum(len(plan[u]['naver']) * plan[u]['keys'][0]
-             + len(plan[u]['coupang']) * plan[u]['keys'][1] for u in _pick)
+             + len(plan[u]['coupang']) * plan[u]['keys'][1] + plan[u]['market_ok']
+             for u in _pick)
     _c1, _c2 = st.columns([1, 2])
     _cour = _c1.selectbox("택배사", list(_CP_COURIER), index=0, key="du_ship_courier")
     _agree = _c2.checkbox("스토어 주문이 **배송중으로 바뀌고 고객에게 발송 알림**이 갑니다 — "

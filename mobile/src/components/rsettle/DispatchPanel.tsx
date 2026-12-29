@@ -91,8 +91,8 @@ export default function DispatchPanel({ day, names, onSaved, onErr }: {
         if (s.running) continue;
         if (s.error) throw new Error(s.error);
         setShipRes(s.result);
-        const ok = Object.values(s.result || {}).reduce((a, r) => a + r.naver_ok + r.coupang_ok, 0);
-        const ng = Object.values(s.result || {}).reduce((a, r) => a + r.naver_fail + r.coupang_fail, 0);
+        const ok = Object.values(s.result || {}).reduce((a, r) => a + r.naver_ok + r.coupang_ok + (r.market_ok || 0), 0);
+        const ng = Object.values(s.result || {}).reduce((a, r) => a + r.naver_fail + r.coupang_fail + (r.market_fail || 0), 0);
         onSaved(`🚀 스토어 발송처리 — 성공 ${ok}건 · 실패 ${ng}건 — 다시 매칭하세요.`);
         break;
       }
@@ -183,16 +183,16 @@ export default function DispatchPanel({ day, names, onSaved, onErr }: {
                   {!!sum?.ship.length && (
                     <div className="border rounded p-2 space-y-2">
                       <div className="font-semibold">🚀 스토어 발송처리 — 관리자가 대신</div>
-                      <div className="text-xs text-gray-600">파일의 송장번호를 <b>각 사용자의 네이버·쿠팡 스토어에 등록</b>합니다. 이미 스토어로 발송처리된 주문은 빼고, <b>고른 사용자만</b> 처리합니다.</div>
+                      <div className="text-xs text-gray-600">파일의 송장번호를 <b>각 사용자의 네이버·쿠팡·11번가·G마켓 스토어에 등록</b>합니다. 이미 스토어로 발송처리된 주문은 빼고, <b>고른 사용자만</b> 처리합니다.</div>
                       <table className="w-full text-xs"><thead className="bg-gray-50 text-gray-500"><tr>
-                        <th className="p-1">선택</th><th className="p-1 text-left">사용자</th><th className="p-1 text-right">네이버</th><th className="p-1 text-right">쿠팡</th>
+                        <th className="p-1">선택</th><th className="p-1 text-left">사용자</th><th className="p-1 text-right">네이버</th><th className="p-1 text-right">쿠팡</th><th className="p-1 text-right">11번가·G마켓</th>
                         <th className="p-1 text-right">이미 발송처리됨</th><th className="p-1 text-right">송장 없음</th><th className="p-1 text-left">상태</th></tr></thead>
                         <tbody>{sum.ship.map(s => (
                           <tr key={s.username} className="border-t">
                             <td className="p-1 text-center"><input type="checkbox" disabled={!s.sendable} checked={!!pick[s.username]} onChange={e => setPick({ ...pick, [s.username]: e.target.checked })} /></td>
-                            <td className="p-1">{nm(s.username)}</td><td className="p-1 text-right">{s.naver}</td><td className="p-1 text-right">{s.coupang}</td>
+                            <td className="p-1">{nm(s.username)}</td><td className="p-1 text-right">{s.naver}</td><td className="p-1 text-right">{s.coupang}</td><td className="p-1 text-right">{s.market || ''}</td>
                             <td className="p-1 text-right">{s.done || ''}</td><td className="p-1 text-right">{s.no_trk || ''}</td>
-                            <td className={clsx('p-1', s.state.includes('없음') && s.sendable === 0 && (s.naver || s.coupang) ? 'text-orange-600' : 'text-gray-600')}>{s.state}</td></tr>))}</tbody></table>
+                            <td className={clsx('p-1', s.state.includes('없음') && s.sendable === 0 && (s.naver || s.coupang || s.market) ? 'text-orange-600' : 'text-gray-600')}>{s.state}</td></tr>))}</tbody></table>
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <select value={courier} onChange={e => setCourier(e.target.value)} className="border rounded px-2 py-1 bg-white">
                           {(p.couriers || ['CJ대한통운']).map(c => <option key={c}>{c}</option>)}</select>
@@ -202,9 +202,9 @@ export default function DispatchPanel({ day, names, onSaved, onErr }: {
                       {busy && shipLine && <div className="text-xs text-gray-600">⏳ {shipLine}</div>}
                       <button onClick={ship} disabled={busy || !shipN || !agree} className="w-full py-2 rounded-lg bg-gray-900 text-white font-bold disabled:opacity-40">
                         🚀 선택한 {Object.values(pick).filter(Boolean).length}명 · {shipN}건 스토어 발송처리</button>
-                      {shipRes && <table className="w-full text-xs"><thead className="bg-gray-50 text-gray-500"><tr><th className="p-1 text-left">사용자</th><th className="p-1 text-right">네이버 성공/실패</th><th className="p-1 text-right">쿠팡 성공/실패</th><th className="p-1 text-left">메모</th></tr></thead>
+                      {shipRes && <table className="w-full text-xs"><thead className="bg-gray-50 text-gray-500"><tr><th className="p-1 text-left">사용자</th><th className="p-1 text-right">네이버 성공/실패</th><th className="p-1 text-right">쿠팡 성공/실패</th><th className="p-1 text-right">11번가·G마켓</th><th className="p-1 text-left">메모</th></tr></thead>
                         <tbody>{Object.entries(shipRes).map(([u, r]) => <tr key={u} className="border-t"><td className="p-1">{nm(u)}</td><td className="p-1 text-right">{r.naver_ok}/{r.naver_fail}</td>
-                          <td className="p-1 text-right">{r.coupang_ok}/{r.coupang_fail}</td><td className="p-1 text-red-600">{r.errors.join(' / ')}</td></tr>)}</tbody></table>}
+                          <td className="p-1 text-right">{r.coupang_ok}/{r.coupang_fail}</td><td className="p-1 text-right">{r.market_ok || 0}/{r.market_fail || 0}</td><td className="p-1 text-red-600">{r.errors.join(' / ')}</td></tr>)}</tbody></table>}
                     </div>)}
                 </>)}
             </div>)}

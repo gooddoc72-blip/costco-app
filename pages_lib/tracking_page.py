@@ -330,7 +330,8 @@ def _refresh_daily_orders_session(username, keep_nos, container):
     if _df is None or _df.empty:
         return 0
     _df['플랫폼'] = _df['상품주문번호'].apply(
-        lambda x: '🟡 쿠팡' if '-' in str(x) else '🟢 네이버')
+        lambda x: ('🔴 11번가' if str(x).startswith('11ST_') else '🟩 G마켓' if str(x).startswith('GM_')
+                   else '🟩 옥션' if str(x).startswith('AU_') else '🟡 쿠팡' if '-' in str(x) else '🟢 네이버'))
     for _c in ['수량', '최종 상품별 총 주문금액', '배송비 합계',
                '제주/도서 추가배송비', '정산예정금액']:
         if _c in _df.columns:
@@ -380,7 +381,7 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     channel_seller_id = _gs("channel_seller_id")
     excel_pw = _gs("excel_password")
 
-    st.header("📮 송장번호 일괄 등록")
+    st.header("📮 송장 일괄 등록")
     st.caption("택배사 PIDPIC/접수파일을 업로드하면 네이버 스마트스토어 일괄 송장 등록 파일을 생성하거나 API로 자동 발송처리합니다.")
 
     _ship_c1, _ship_c2 = st.columns([4, 1])
@@ -395,6 +396,11 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
     cq_access = _gs('coupang_access_key')
     cq_secret = _gs('coupang_secret_key')
     cq_vendor = _gs('coupang_vendor_id')
+    try:
+        import market_orders_api as _mapi
+        _mkt_keys = _mapi.market_keys(settings)
+    except Exception:
+        _mapi, _mkt_keys = None, (None, None)
 
     _PLATFORMS = [
         {
@@ -420,9 +426,14 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
             },
             "code_hint": "CJGLS / HDEXP / HANJIN / EPOST / KGB / KDEXP",
         },
-        # ── 향후 스토어 추가: 아래 주석 해제 후 id/label/courier_map 수정 ──
-        # {"id": "gmarket", "label": "G마켓/옥션", "available": False,
-        #  "unavail_tip": "준비 중", "courier_map": {}, "code_hint": ""},
+        {
+            "id": "market",
+            "label": "11번가 · G마켓/옥션",
+            "available": any(_mkt_keys),
+            "unavail_tip": "설정 > 11번가 · G마켓/옥션 키 입력 필요",
+            "courier_map": {},
+            "code_hint": "택배사 이름 그대로 보냅니다 (11번가는 CJ대한통운만)",
+        },
     ]
 
     # CJ 안내
@@ -575,8 +586,14 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
         st.info("맨 위 '택배사 파일 업로드'에 송장 파일을 올리면 발송처리 버튼을 누를 수 있습니다.")
     else:
         # ── 체크된 플랫폼별 발송 카드 ─────────────────────────────────
+        #   11번가·G마켓·옥션 주문(11ST_/GM_/AU_)은 그 카드로만, 나머지는 네이버·쿠팡 카드로.
+        _df_all = result_df
+        _is_mk = _df_all['상품주문번호'].astype(str).str.strip().str.startswith(('11ST_', 'GM_', 'AU_'))
         for _p in _PLATFORMS:
             if not _plat_checked.get(_p["id"]):
+                continue
+            result_df = _df_all[_is_mk] if _p["id"] == "market" else _df_all[~_is_mk]
+            if _p["id"] == "market" and result_df.empty:
                 continue
 
             st.markdown(
@@ -714,6 +731,28 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                         _cleanup_undispatched(USERNAME, _cp_keep, _dc3)
                         _refresh_daily_orders_session(USERNAME, _cp_keep, _dc3)
 
+            elif _p["id"] == "market":
+                _dc3.caption(f"💡 {len(result_df)}건 — G마켓·옥션은 주문확인 후 발송처리, "
+                             "11번가는 발주확인 후 발송처리합니다(11번가는 CJ대한통운만).")
+                if _dc2.button("🚀 발송처리", key=f"btn_{_p['id']}", type="primary", use_container_width=True):
+                    _items = [{'order_no': str(r['상품주문번호']).split('.')[0].strip(),
+                               'tracking_no': str(r['송장번호']).replace('-', '').strip()}
+                              for _, r in result_df.iterrows()]
+                    with st.spinner(f"11번가·G마켓에 {len(_items)}건 발송처리 중..."):
+                        _res, _errs = _mapi.ship_market(USERNAME, _items, courier)
+                    _err = ' / '.join(_errs) or None
+                    _log_dispatch_attempt(USERNAME, 'market', len(_items), _res, _err)
+                    if _err:
+                        _dc3.warning(f"⚠️ {_err}")
+                    _show_dispatch_result(_dc3, _res, None, len(_items),
+                                          username=USERNAME, result_df=result_df)
+                    for _pl in ('st11', 'gmarket', 'auction'):
+                        _ids = [o for o in (_res.get('success_order_ids') or [])
+                                if _mapi.platform_of(o) == _pl]
+                        if _ids:
+                            _drows = _prepare_dispatch_rows(USERNAME, result_df, _ids)
+                            _save_dispatch_rows(USERNAME, _drows, _pl, _dc3)
+
             # ── 저장 대기 (수동 저장 버튼) — 같은 플랫폼 카드 안에 표시 ──
             _pkey = f"dispatch_pending_{_p['id']}"
             _pending = st.session_state.get(_pkey)
@@ -789,11 +828,12 @@ def render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                         'courier':               str(_r.get('택배사', '')).strip(),
                     })
                 if _save_rows:
-                    # 플랫폼 판별: 쿠팡은 '-' 포함
-                    _has_naver   = any('-' not in r['order_no'] for r in _save_rows)
-                    _has_coupang = any('-' in r['order_no']     for r in _save_rows)
-                    _plat = 'naver' if _has_naver and not _has_coupang else \
-                            'coupang' if _has_coupang and not _has_naver else 'mixed'
+                    # 플랫폼 판별: 11번가·G마켓·옥션은 앞머리, 쿠팡은 '-' 포함
+                    def _pl_of(_o):
+                        _m = _mapi.platform_of(_o) if _mapi else None
+                        return _m or ('coupang' if '-' in _o else 'naver')
+                    _pls = {_pl_of(r['order_no']) for r in _save_rows}
+                    _plat = _pls.pop() if len(_pls) == 1 else 'mixed'
                     _saved = log_dispatch_success(USERNAME, _save_rows, _today, platform=_plat)
                     # order_history.tracking_no 갱신
                     _conn = _get_user_db(USERNAME)

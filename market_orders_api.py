@@ -143,6 +143,7 @@ def st11_get_orders(api_key, date_from, date_to, fee_rate=13.0, log=lambda m: No
                 addr1=o.get('rcvrBaseAddr'), addr2=o.get('rcvrDtlsAddr'), memo=o.get('ordDlvReqCont'),
                 paid_at=_st11_dt(o.get('ordStlEndDt')), ordered_at=_st11_dt(o.get('ordDt')),
                 status='결제완료'))
+            rows[-1]['배송비 묶음번호'] = str(o.get('dlvNo') or '')   # 발송처리에 쓴다
         cur = nxt + timedelta(minutes=1)
     if errs and not rows:
         return [], ' | '.join(errs)
@@ -279,3 +280,197 @@ def esm_get_orders(master_id, secret_key, gmarket_id, auction_id, date_from, dat
     if errs and not rows:
         return [], ' | '.join(errs)
     return rows, (' | '.join(errs) if errs else None)
+
+
+
+# ── 송장 등록(발송처리) ─────────────────────────────────────
+#   ESM: 공식 문서 확인(2026-12) — 주문확인 POST /shipping/v1/Order/OrderCheck/{OrderNo}
+#        → 발송처리 POST /shipping/v1/Delivery/ShippingInfo
+#        {OrderNo, ShippingDate(2일 이내), DeliveryCompanyCode, InvoiceNo}.
+#        택배사 코드는 /item/v1/shipping/delivery-company 목록(CJ대한통운 10013).
+#   11번가: 공식 문서 미확인 — 널리 쓰이는 규격(발주확인 reqpackaging → 발송처리
+#        reqdelivery, 배송번호 dlvNo 단위). 첫 실제 키로 맞출 것.
+ESM_BASE = 'https://sa2.esmplus.com/shipping/v1'
+ESM_COURIER = {'CJ대한통운': 10013, '롯데택배': 10008, '한진택배': 10007, '우체국택배': 10005,
+               '로젠택배': 10003, '경동택배': 10016}
+ST11_COURIER = {'CJ대한통운': '00034'}      # 11번가 코드는 CJ만 넣었다(다른 택배사 코드 미확인)
+
+
+def _res():
+    return {'success': 0, 'fail': 0, 'fail_items': [], 'success_order_ids': []}
+
+
+def _fail(res, ono, why):
+    res['fail'] += 1
+    res['fail_items'].append({'상품주문번호': ono, '사유': str(why)[:200]})
+
+
+def _esm_post(token, url, body=None, timeout=30):
+    """→ (ResultCode, Message). 통신 오류는 (-1, 내용)."""
+    try:
+        r = requests.post(url, json=body if body is not None else {}, timeout=timeout,
+                          headers={'Authorization': f'Bearer {token}',
+                                   'Content-Type': 'application/json'})
+        js = r.json()
+    except Exception as e:
+        return -1, f'{e}'
+    if r.status_code != 200 and _g(js, 'ResultCode', d=None) is None:
+        st = (js or {}).get('status') or {}
+        return -1, f"응답 {r.status_code}: {st.get('message') or js}"
+    return _int(_g(js, 'ResultCode', d=0)), str(_g(js, 'Message') or '')
+
+
+def esm_ship(master_id, secret_key, gmarket_id, auction_id, items, courier, log=lambda m: None):
+    """G마켓·옥션 발송처리. items: [{'order_no': 'GM_…'|'AU_…', 'tracking_no'}]."""
+    res = _res()
+    code = ESM_COURIER.get(courier)
+    if not code:
+        for it in items:
+            _fail(res, it['order_no'], f'G마켓·옥션에 없는 택배사: {courier}')
+        return res, None
+    if not (master_id and secret_key and (gmarket_id or auction_id)):
+        return res, 'ESM 마스터ID·Secret Key·판매자ID가 설정에 없습니다.'
+    token = esm_token(master_id, secret_key, gmarket_id, auction_id)
+    now = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    for it in items:
+        ono = str(it['order_no'])
+        raw = ono.split('_', 1)[-1]
+        trk = re.sub(r'\D', '', str(it.get('tracking_no') or ''))
+        if not raw.isdigit() or not trk:
+            _fail(res, ono, '주문번호 또는 송장번호가 비었습니다')
+            continue
+        c, m = _esm_post(token, f'{ESM_BASE}/Order/OrderCheck/{raw}')
+        if c != 0 and '이미' not in m:               # 이미 주문확인된 건은 그대로 진행
+            _fail(res, ono, f'주문확인 실패({c}): {m}')
+            continue
+        c, m = _esm_post(token, f'{ESM_BASE}/Delivery/ShippingInfo',
+                         {'OrderNo': int(raw), 'ShippingDate': now,
+                          'DeliveryCompanyCode': code, 'InvoiceNo': trk})
+        if c == 0:
+            res['success'] += 1
+            res['success_order_ids'].append(ono)
+        else:
+            _fail(res, ono, f'발송처리 실패({c}): {m}')
+        log(f'ESM {ono}: {"성공" if c == 0 else m}')
+    return res, None
+
+
+def _st11_result(root):
+    code, msg = '', ''
+    for el in root.iter():
+        t = _local(el.tag)
+        if t in ('result_code', 'resultCode'):
+            code = (el.text or '').strip()
+        elif t in ('result_text', 'resultText', 'message'):
+            msg = (el.text or '').strip()
+    return code, msg
+
+
+def st11_ship(api_key, items, courier, dlv_nos, log=lambda m: None):
+    """11번가 발송처리. items: [{'order_no': '11ST_주문_순번', 'tracking_no'}],
+    dlv_nos: {order_no: 배송번호(dlvNo)} — 주문 수집 때 '배송비 묶음번호'에 남긴 값."""
+    res = _res()
+    code = ST11_COURIER.get(courier)
+    if not code:
+        for it in items:
+            _fail(res, it['order_no'], f'11번가는 지금 CJ대한통운만 됩니다({courier})')
+        return res, None
+    if not api_key:
+        return res, '11번가 오픈API 키가 설정에 없습니다.'
+    by_dlv = {}
+    for it in items:
+        ono = str(it['order_no'])
+        parts = ono.split('_')
+        trk = re.sub(r'\D', '', str(it.get('tracking_no') or ''))
+        dlv = str((dlv_nos or {}).get(ono) or '')
+        if len(parts) < 3 or not trk:
+            _fail(res, ono, '주문번호 또는 송장번호가 비었습니다')
+            continue
+        if not dlv:
+            _fail(res, ono, '배송번호(dlvNo)가 없습니다 — 주문을 다시 수집한 뒤 보내세요')
+            continue
+        by_dlv.setdefault((dlv, trk), []).append((ono, parts[1], parts[2]))
+    send_dt = datetime.now().strftime('%Y%m%d%H%M')
+    for (dlv, trk), lst in by_dlv.items():
+        bad = None
+        for ono, ord_no, seq in lst:                 # 발주확인(이미 됐으면 오류여도 계속)
+            try:
+                c, m = _st11_result(_st11_get(
+                    api_key, f'/ordservices/reqpackaging/{ord_no}/{seq}/N/null/{dlv}'))
+                log(f'11번가 발주확인 {ono}: {c} {m}')
+            except Exception as e:
+                bad = f'발주확인 오류: {e}'
+        try:
+            c, m = _st11_result(_st11_get(
+                api_key, f'/ordservices/reqdelivery/{send_dt}/01/{code}/{trk}/{dlv}'))
+        except Exception as e:
+            c, m = 'ERR', str(e)
+        ok = c in ('0', '00', '000')
+        for ono, _, _ in lst:
+            if ok:
+                res['success'] += 1
+                res['success_order_ids'].append(ono)
+            else:
+                _fail(res, ono, f'발송처리 실패({c}): {m}' + (f' / {bad}' if bad else ''))
+        log(f'11번가 발송 {dlv}: {c} {m}')
+    return res, None
+
+
+def market_keys(settings):
+    """설정 → (11번가 키 | None, (ESM 마스터, Secret, G마켓ID, 옥션ID) | None)."""
+    s = settings or {}
+    st = (s.get('st11_api_key') or '').strip() or None
+    esm = tuple((s.get(k) or '').strip() for k in
+                ('esm_master_id', 'esm_api_key', 'esm_gmarket_id', 'esm_auction_id'))
+    return st, (esm if esm[0] and esm[1] and (esm[2] or esm[3]) else None)
+
+
+def ship_market(username, items, courier, log=lambda m: None):
+    """한 사용자의 11번가·G마켓·옥션 주문을 그 사람 키로 발송처리.
+
+    items: [{'order_no', 'tracking_no'}] — 다른 채널 번호는 무시한다.
+    반환: (res, errors) — res는 네이버·쿠팡 발송 결과와 같은 모양
+    {'success','fail','fail_items','success_order_ids'}."""
+    from db import get_all_settings, get_user_db
+    st_key, esm = market_keys(get_all_settings(username) or {})
+    st_items = [i for i in items if platform_of(i.get('order_no')) == 'st11']
+    esm_items = [i for i in items if platform_of(i.get('order_no')) in ('gmarket', 'auction')]
+    total, errs = _res(), []
+
+    def _merge(r):
+        for k in ('success', 'fail'):
+            total[k] += r[k]
+        total['fail_items'] += r['fail_items']
+        total['success_order_ids'] += r['success_order_ids']
+
+    if st_items:
+        if not st_key:
+            errs.append(f'11번가 키 없음 — {len(st_items)}건 못 보냄')
+        else:
+            dlv = {}
+            try:
+                conn = get_user_db(username)
+                nos = [i['order_no'] for i in st_items]
+                for o, rj in conn.execute(
+                        "SELECT order_no, raw_json FROM order_history WHERE order_no IN (%s)"
+                        % ','.join('?' * len(nos)), nos):
+                    try:
+                        dlv[o] = str(json.loads(rj or '{}').get('배송비 묶음번호') or '')
+                    except ValueError:
+                        pass
+                conn.close()
+            except Exception:
+                pass
+            r, e = st11_ship(st_key, st_items, courier, dlv, log)
+            _merge(r)
+            if e:
+                errs.append(f'11번가: {e}')
+    if esm_items:
+        if not esm:
+            errs.append(f'G마켓·옥션 키 없음 — {len(esm_items)}건 못 보냄')
+        else:
+            r, e = esm_ship(*esm, esm_items, courier, log)
+            _merge(r)
+            if e:
+                errs.append(f'G마켓·옥션: {e}')
+    return total, errs

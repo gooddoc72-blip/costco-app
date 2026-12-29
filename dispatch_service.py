@@ -178,11 +178,16 @@ def summary(token, the_date):
             st.append('네이버 키 없음')
         if x['coupang'] and not x['keys'][1]:
             st.append('쿠팡 키 없음')
-        ship.append({'username': u, 'naver': len(x['naver']), 'coupang': len(x['coupang']), 'done': x['done'],
+        if len(x['market']) > x['market_ok']:
+            st.append('11번가·G마켓 키 없음')
+        ship.append({'username': u, 'naver': len(x['naver']), 'coupang': len(x['coupang']),
+                     'market': len(x['market']), 'done': x['done'],
                      'no_trk': x['no_trk'], 'naver_key': x['keys'][0], 'coupang_key': x['keys'][1],
-                     'state': ' · '.join(st) or ('보낼 수 있음' if (x['naver'] or x['coupang']) else '보낼 건 없음'),
-                     'sendable': len(x['naver']) * x['keys'][0] + len(x['coupang']) * x['keys'][1]})
-    ship.sort(key=lambda s: -(s['naver'] + s['coupang']))
+                     'state': ' · '.join(st) or ('보낼 수 있음' if (x['naver'] or x['coupang'] or x['market'])
+                                                 else '보낼 건 없음'),
+                     'sendable': len(x['naver']) * x['keys'][0] + len(x['coupang']) * x['keys'][1]
+                     + x['market_ok']})
+    ship.sort(key=lambda s: -(s['naver'] + s['coupang'] + s['market']))
     return {'users': rows, 'other_dates': [{'date': k, 'count': v} for k, v in sorted(other.items())],
             'total': sum(r['count'] for r in rows), 'new_total': sum(r['new'] for r in rows), 'ship': ship}
 
@@ -268,7 +273,7 @@ COURIERS = list(du._CP_COURIER)
 
 
 def ship(token, users, courier, the_date, log=None):
-    """고른 사용자만 그 사람 스토어(네이버·쿠팡)에 대신 발송처리 — 고객에게 발송 알림이 간다."""
+    """고른 사용자만 그 사람 스토어(네이버·쿠팡·11번가·G마켓)에 대신 발송처리 — 고객에게 발송 알림이 간다."""
     p = _get(token)
     if courier not in du._CP_COURIER:
         raise ValueError('택배사를 고르세요.')
@@ -282,5 +287,6 @@ def ship(token, users, courier, the_date, log=None):
         r = du.ship_for_user(u, plan[u], courier, str(the_date))
         out[u] = {'naver_ok': r['naver'][0], 'naver_fail': r['naver'][1],
                   'coupang_ok': r['coupang'][0], 'coupang_fail': r['coupang'][1],
+                  'market_ok': r['market'][0], 'market_fail': r['market'][1],
                   'errors': r['errors'], 'fails': r['fails'][:50]}
     return out

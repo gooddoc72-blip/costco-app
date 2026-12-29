@@ -10,7 +10,7 @@ import MoreMenu from './MoreMenu';
 const items = [
   { href: '/dashboard', label: '대시보드', icon: Home },
   { href: '/orders', label: '주문', icon: ShoppingBag },
-  { href: '/tracking', label: '송장', icon: Truck },
+  { href: '/tracking', label: '송장등록', icon: Truck },
   { href: '/profit', label: '수익', icon: Receipt },
 ];
 
