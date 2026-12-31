@@ -550,6 +550,10 @@ def run_dispatch_search():
     dispatch_search_page.render(USERNAME, IS_ADMIN, settings)
 
 
+def run_order_who():
+    dispatch_search_page.render_order_who(USERNAME, IS_ADMIN, settings)
+
+
 def run_order_sms():
     order_sms_page.render(USERNAME, IS_ADMIN, settings)
 
@@ -617,6 +621,7 @@ if IS_ADMIN:
         st.Page(run_purchase_settle, title="구매가·매핑", icon=":material/link:"),
         st.Page(run_billing, title="포장 관리", icon=":material/inventory:"),
         st.Page(run_dispatch_search, title="상품별 발송조회", icon=":material/search:"),
+        st.Page(run_order_who, title="주문 받는 분 찾기", icon=":material/person_search:"),
         st.Page(run_trends, title="SNS 트렌드 TOP 30", icon=":material/local_fire_department:"),
     ]
 

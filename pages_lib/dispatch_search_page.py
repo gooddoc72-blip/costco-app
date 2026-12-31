@@ -1,13 +1,24 @@
-"""🔎 상품별 발송조회 (관리자) — 코코비즈 메뉴에서 새 화면(/m/dispatch-search)을 여는 입구."""
+"""🔎 상품별 발송조회 · 👤 주문 받는 분 찾기 (관리자) — 새 화면(/m/...)을 PC 화면 안에 바로 띄운다."""
 import streamlit as st
+import streamlit.components.v1 as components
+
+
+def _embed(path: str, height: int = 1500):
+    _sid = str(st.session_state.get('_sid') or '')
+    url = path + (f"?sid={_sid}" if _sid else "")
+    components.iframe(url, height=height, scrolling=True)
+    st.caption(f"화면이 안 보이면 [새 창으로 열기]({url})")
 
 
 def render(USERNAME, IS_ADMIN, settings=None):
     if not IS_ADMIN:
         st.error("관리자 전용 화면입니다.")
         return
-    st.header("🔎 상품별 발송조회")
-    st.caption("상품명이나 번호로 **누가 · 언제 · 몇 개** 보냈는지 전체 판매자에서 찾습니다.")
-    _sid = str(st.session_state.get('_sid') or '')
-    st.link_button("🔎 상품별 발송조회 열기",
-                   "/m/dispatch-search" + (f"?sid={_sid}" if _sid else ""), type="primary")
+    _embed("/m/dispatch-search")
+
+
+def render_order_who(USERNAME, IS_ADMIN, settings=None):
+    if not IS_ADMIN:
+        st.error("관리자 전용 화면입니다.")
+        return
+    _embed("/m/order-who")

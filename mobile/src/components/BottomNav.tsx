@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Home, ShoppingBag, Receipt, Truck, MoreHorizontal } from 'lucide-react';
 import clsx from 'clsx';
 import MoreMenu from './MoreMenu';
@@ -17,6 +17,10 @@ const items = [
 export default function BottomNav() {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
+  // PC(코코비즈) 화면 안에 끼워 보일 때는 아래 메뉴 막대를 숨긴다
+  const [embedded, setEmbedded] = useState(false);
+  useEffect(() => { try { setEmbedded(window.self !== window.top); } catch { setEmbedded(true); } }, []);
+  if (embedded) return null;
   return (
     <>
       <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] bg-white border-t border-gray-200 safe-bottom z-40">
