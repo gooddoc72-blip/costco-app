@@ -559,11 +559,11 @@ def _render(USERNAME: str, IS_ADMIN: bool, settings: dict):
                                               key=f"rs_dsp_rmb_{d_day}_{_du3}"):
                         try:
                             from db_dispatch_log import remove_dispatch as _rmd
-                            _rr = _rmd(_du3, [_rm_lbl[k] for k in _rm_pick], str(d_day))
+                            _rmres = _rmd(_du3, [_rm_lbl[k] for k in _rm_pick], str(d_day))
                             st.session_state['_rs_rematch'] = True   # 발송건이 줄었다 — 매칭을 다시 돌린다
                             st.session_state.pop('rs_alloc', None)
-                            st.success(f"🗑 발송 기록 {_rr['removed']}건을 뺐습니다"
-                                       + (f" · 재고 {_rr['stock_restored']}건 되돌림" if _rr['stock_restored'] else "")
+                            st.success(f"🗑 발송 기록 {_rmres['removed']}건을 뺐습니다"
+                                       + (f" · 재고 {_rmres['stock_restored']}건 되돌림" if _rmres['stock_restored'] else "")
                                        + " — 다시 매칭하세요.")
                             st.rerun()
                         except Exception as _e:
